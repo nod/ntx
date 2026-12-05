@@ -13,6 +13,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -338,5 +339,40 @@ func TestMediaStorageErrorIs502(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), "bucket on fire") {
 		t.Error("the storage error reached the response")
+	}
+}
+
+func TestDeleteSiteDeletesImages(t *testing.T) {
+	e := newEnv(t)
+	e.put("a/0123456789abcdef-x.jpg", []byte("a's"))
+	e.put("b/0123456789abcdef-y.jpg", []byte("b's"))
+	c := e.login(platformHost)
+
+	form := e.do(http.MethodGet, platformHost, "/admin/platform/sites/a/delete", nil, c)
+	if !strings.Contains(form.Body.String(), "sessions and images") {
+		t.Error("the delete page doesn't say images are deleted too")
+	}
+
+	rec := e.do(http.MethodPost, platformHost, "/admin/platform/sites/a/delete", url.Values{"confirm": {"a"}}, c)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("delete: status %d, body %s", rec.Code, rec.Body.String())
+	}
+	if _, err := e.media.Open(context.Background(), "a/0123456789abcdef-x.jpg"); !errors.Is(err, media.ErrNotFound) {
+		t.Errorf("site a's image after delete: %v, want ErrNotFound", err)
+	}
+	if got := e.readStored("b/0123456789abcdef-y.jpg"); string(got) != "b's" {
+		t.Errorf("site b's image = %q", got)
+	}
+}
+
+func TestDeleteSiteSurvivesImageDeleteFailure(t *testing.T) {
+	e := newEnv(t)
+	e.h.d.Media = brokenStore{err: errors.New("bucket on fire")}
+	rec := e.do(http.MethodPost, platformHost, "/admin/platform/sites/a/delete", url.Values{"confirm": {"a"}}, e.login(platformHost))
+	if rec.Code != http.StatusSeeOther {
+		t.Errorf("status %d, want 303", rec.Code)
+	}
+	if e.storedSite("a") != nil {
+		t.Error("site a still exists")
 	}
 }
