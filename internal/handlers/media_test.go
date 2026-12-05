@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -374,5 +375,30 @@ func TestDeleteSiteSurvivesImageDeleteFailure(t *testing.T) {
 	}
 	if e.storedSite("a") != nil {
 		t.Error("site a still exists")
+	}
+}
+
+func TestGenerateCopiesImages(t *testing.T) {
+	e := newEnv(t)
+	e.put("a/0123456789abcdef-x.jpg", []byte("img-a"))
+	e.put("b/0123456789abcdef-y.jpg", []byte("img-b"))
+	out := t.TempDir()
+	if err := e.h.Generate(out); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(out, "a", "media", "0123456789abcdef-x.jpg"))
+	if err != nil || string(got) != "img-a" {
+		t.Errorf("a's image in the export: %q, %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "a", "media", "0123456789abcdef-y.jpg")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("b's image leaked into a's export: %v", err)
+	}
+}
+
+func TestGenerateFailsOnImageError(t *testing.T) {
+	e := newEnv(t)
+	e.h.d.Media = brokenStore{err: errors.New("bucket on fire")}
+	if err := e.h.Generate(t.TempDir()); err == nil {
+		t.Error("Generate succeeded with a broken image store")
 	}
 }

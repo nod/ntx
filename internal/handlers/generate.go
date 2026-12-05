@@ -1,10 +1,12 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log"
 	"os"
+	"path"
 	"path/filepath"
 
 	"github.com/nod/ntx/internal/models"
@@ -96,6 +98,46 @@ func (h *Handler) generateSite(site *models.Site, outDir string) error {
 			return fmt.Errorf("copying static files: %w", err)
 		}
 		log.Printf("copied static/ → %s/static/", outDir)
+	}
+
+	if err := h.copyImages(site, filepath.Join(outDir, "media")); err != nil {
+		return fmt.Errorf("copying images: %w", err)
+	}
+	return nil
+}
+
+// copyImages writes every image under the site's prefix to dir/<name>, so
+// posts' /media/<name> links work when the output is served at the root.
+func (h *Handler) copyImages(site *models.Site, dir string) error {
+	ctx := context.Background()
+	n := 0
+	err := h.d.Media.List(ctx, site.Key+"/", func(key string) error {
+		if n == 0 {
+			if err := os.MkdirAll(dir, 0755); err != nil {
+				return err
+			}
+		}
+		n++
+		obj, err := h.d.Media.Open(ctx, key)
+		if err != nil {
+			return err
+		}
+		defer obj.Content.Close()
+		f, err := os.OpenFile(filepath.Join(dir, path.Base(key)), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+		if err != nil {
+			return err
+		}
+		if _, err := io.Copy(f, obj.Content); err != nil {
+			f.Close()
+			return err
+		}
+		return f.Close()
+	})
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		log.Printf("copied %d images → %s/", n, dir)
 	}
 	return nil
 }
