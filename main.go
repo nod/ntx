@@ -19,6 +19,7 @@ import (
 	"github.com/nod/ntx/internal/config"
 	"github.com/nod/ntx/internal/db"
 	"github.com/nod/ntx/internal/handlers"
+	"github.com/nod/ntx/internal/media"
 	"github.com/nod/ntx/internal/models"
 	"github.com/nod/ntx/internal/people"
 	"github.com/nod/ntx/internal/server"
@@ -242,8 +243,34 @@ func (a *app) sweepEvery(ctx context.Context, every time.Duration) {
 	}
 }
 
+// openMedia builds the image store from config. With s3 it checks the
+// bucket once, so a typo fails startup rather than the first upload.
+func openMedia(ctx context.Context, c config.MediaConfig) (media.Store, error) {
+	if c.Store != "s3" {
+		s, err := media.NewFS(c.Path)
+		if err != nil {
+			return nil, fmt.Errorf("media storage: %w", err)
+		}
+		return s, nil
+	}
+	s, err := media.NewS3(c.S3)
+	if err != nil {
+		return nil, fmt.Errorf("media storage: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := s.Check(ctx); err != nil {
+		return nil, fmt.Errorf("media storage: %w", err)
+	}
+	return s, nil
+}
+
 func openApp(cfgFile string) (*app, error) {
 	cfg, err := config.Load(cfgFile)
+	if err != nil {
+		return nil, err
+	}
+	store, err := openMedia(context.Background(), cfg.Media)
 	if err != nil {
 		return nil, err
 	}
@@ -293,6 +320,8 @@ func openApp(cfgFile string) (*app, error) {
 		PlatformHostname: cfg.PlatformHostname,
 		RootPasswordHash: cfg.RootPasswordHash,
 		Dev:              cfg.Dev,
+		Media:            store,
+		MaxUploadBytes:   cfg.Media.MaxUploadBytes,
 	})
 	return &app{
 		cfg: cfg, registry: reg, auth: am, handler: h,

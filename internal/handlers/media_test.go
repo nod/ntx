@@ -1,0 +1,255 @@
+package handlers
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"hash/crc32"
+	"image"
+	"image/jpeg"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/nod/ntx/internal/media"
+	"github.com/nod/ntx/internal/models"
+)
+
+// postMultipart sends a multipart POST to /admin/media on host; build
+// writes the form's parts.
+func (e *env) postMultipart(host string, build func(*multipart.Writer), c *http.Cookie) *httptest.ResponseRecorder {
+	e.t.Helper()
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	build(mw)
+	if err := mw.Close(); err != nil {
+		e.t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/admin/media", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Host = host
+	if c != nil {
+		req.AddCookie(c)
+	}
+	rec := httptest.NewRecorder()
+	e.router.ServeHTTP(rec, req)
+	return rec
+}
+
+// upload sends data as the form's "file" field, named filename.
+func (e *env) upload(host, filename string, data []byte, c *http.Cookie) *httptest.ResponseRecorder {
+	e.t.Helper()
+	return e.postMultipart(host, func(mw *multipart.Writer) {
+		fw, err := mw.CreateFormFile("file", filename)
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		fw.Write(data)
+	}, c)
+}
+
+func testJPEG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for i := range img.Pix {
+		img.Pix[i] = uint8(i)
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, nil); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// pngClaiming is a PNG whose header claims w×h, with no image data.
+func pngClaiming(w, h uint32) []byte {
+	chunk := func(typ string, data []byte) []byte {
+		b := binary.BigEndian.AppendUint32(nil, uint32(len(data)))
+		b = append(append(b, typ...), data...)
+		return binary.BigEndian.AppendUint32(b, crc32.ChecksumIEEE(b[4:]))
+	}
+	ihdr := binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(nil, w), h)
+	out := []byte("\x89PNG\r\n\x1a\n")
+	out = append(out, chunk("IHDR", append(ihdr, 8, 6, 0, 0, 0))...)
+	return append(out, chunk("IEND", nil)...)
+}
+
+// brokenStore fails every call with err.
+type brokenStore struct {
+	media.Store
+	err error
+}
+
+func (b brokenStore) Put(context.Context, string, io.Reader, int64, string) error { return b.err }
+func (b brokenStore) Open(context.Context, string) (*media.Object, error)         { return nil, b.err }
+func (b brokenStore) List(context.Context, string, func(string) error) error      { return b.err }
+func (b brokenStore) DeletePrefix(context.Context, string) error                  { return b.err }
+
+// stored lists the keys in the env's media store under prefix.
+func (e *env) stored(prefix string) []string {
+	e.t.Helper()
+	var keys []string
+	if err := e.media.List(context.Background(), prefix, func(k string) error {
+		keys = append(keys, k)
+		return nil
+	}); err != nil {
+		e.t.Fatal(err)
+	}
+	return keys
+}
+
+// readStored returns the bytes stored at key.
+func (e *env) readStored(key string) []byte {
+	e.t.Helper()
+	obj, err := e.media.Open(context.Background(), key)
+	if err != nil {
+		e.t.Fatalf("opening %s: %v", key, err)
+	}
+	defer obj.Content.Close()
+	b, err := io.ReadAll(obj.Content)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return b
+}
+
+type uploadReply struct {
+	URL   string `json:"url"`
+	Alt   string `json:"alt"`
+	Error string `json:"error"`
+}
+
+func decodeReply(t *testing.T, rec *httptest.ResponseRecorder) uploadReply {
+	t.Helper()
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", ct)
+	}
+	var r uploadReply
+	if err := json.Unmarshal(rec.Body.Bytes(), &r); err != nil {
+		t.Fatalf("decoding %q: %v", rec.Body.String(), err)
+	}
+	return r
+}
+
+// contributor is a site A contributor without can-publish, signed in.
+func (e *env) contributor() *http.Cookie {
+	e.t.Helper()
+	return e.sessionFor(e.member("writer@example.com", models.RoleContributor, false))
+}
+
+func TestMediaUploadStoresUnderSite(t *testing.T) {
+	e := newEnv(t)
+	img := testJPEG(t, 100, 100)
+	rec := e.upload(hostA, "My Cat.JPG", img, e.contributor())
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status %d, body %s", rec.Code, rec.Body.String())
+	}
+	r := decodeReply(t, rec)
+	if !regexp.MustCompile(`^/media/[0-9a-f]{16}-my-cat\.jpg$`).MatchString(r.URL) {
+		t.Errorf("url = %q", r.URL)
+	}
+	if r.Alt != "My Cat" {
+		t.Errorf("alt = %q, want \"My Cat\"", r.Alt)
+	}
+	if got := e.readStored("a/" + strings.TrimPrefix(r.URL, "/media/")); !bytes.Equal(got, img) {
+		t.Error("stored bytes differ from the upload")
+	}
+}
+
+func TestMediaUploadAuth(t *testing.T) {
+	e := newEnv(t)
+	img := testJPEG(t, 10, 10)
+
+	rec := e.upload(hostA, "x.jpg", img, nil)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/admin/login" {
+		t.Errorf("signed out: %d to %q, want 303 to /admin/login", rec.Code, rec.Header().Get("Location"))
+	}
+
+	u := e.member("gone@example.com", models.RoleContributor, true)
+	c := e.sessionFor(u)
+	if err := e.mems.Remove(u.ID, e.siteA.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.upload(hostA, "x.jpg", img, c); rec.Code == http.StatusCreated {
+		t.Error("a removed member could still upload")
+	}
+	if keys := e.stored("a/"); len(keys) != 0 {
+		t.Errorf("stored %q", keys)
+	}
+}
+
+func TestMediaUploadRejects(t *testing.T) {
+	e := newEnv(t)
+	c := e.contributor()
+	check := func(name string, rec *httptest.ResponseRecorder, status int, msg string) {
+		t.Helper()
+		if rec.Code != status {
+			t.Errorf("%s: status %d, want %d (body %s)", name, rec.Code, status, rec.Body.String())
+			return
+		}
+		if r := decodeReply(t, rec); r.Error != msg {
+			t.Errorf("%s: error %q, want %q", name, r.Error, msg)
+		}
+	}
+	const wrongType = "Only JPEG, PNG, GIF and WebP images can be uploaded."
+
+	check("svg", e.upload(hostA, "x.svg", []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`), c),
+		http.StatusUnsupportedMediaType, wrongType)
+	check("html named .jpg", e.upload(hostA, "x.jpg", []byte(`<html><script>alert(1)</script></html>`), c),
+		http.StatusUnsupportedMediaType, wrongType)
+	check("text", e.upload(hostA, "x.png", []byte("hello"), c),
+		http.StatusUnsupportedMediaType, wrongType)
+
+	e.h.d.MaxUploadBytes = 1 << 20
+	big := append(testJPEG(t, 10, 10), make([]byte, 1<<20)...)[:1<<20+1]
+	check("too big", e.upload(hostA, "big.jpg", big, c),
+		http.StatusRequestEntityTooLarge, "That image is larger than 1 MB.")
+	e.h.d.MaxUploadBytes = 20 << 20
+
+	check("no file", e.postMultipart(hostA, func(mw *multipart.Writer) { mw.WriteField("other", "x") }, c),
+		http.StatusBadRequest, "No image was sent.")
+	check("truncated", e.upload(hostA, "cut.jpg", testJPEG(t, 4000, 3000)[:2000], c),
+		http.StatusBadRequest, "That image couldn't be read.")
+	check("too many pixels", e.upload(hostA, "huge.png", pngClaiming(10000, 10000), c),
+		http.StatusRequestEntityTooLarge, "That image is too large (over 50 megapixels).")
+
+	if keys := e.stored("a/"); len(keys) != 0 {
+		t.Errorf("stored %q", keys)
+	}
+}
+
+// Review Focus 5: the platform host has no site, so nothing can be stored.
+func TestMediaUploadPlatformHost(t *testing.T) {
+	e := newEnv(t)
+	rec := e.upload(platformHost, "x.jpg", testJPEG(t, 10, 10), e.login(platformHost))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("status %d, want 404", rec.Code)
+	}
+	entries, err := os.ReadDir(e.mediaRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("media root holds %d entries, want none", len(entries))
+	}
+}
+
+func TestMediaUploadStorageFailure(t *testing.T) {
+	e := newEnv(t)
+	e.h.d.Media = brokenStore{err: errors.New("bucket on fire")}
+	rec := e.upload(hostA, "x.jpg", testJPEG(t, 10, 10), e.contributor())
+	if rec.Code != http.StatusInternalServerError {
+		t.Errorf("status %d, want 500", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "The image couldn't be stored.") || strings.Contains(body, "bucket on fire") {
+		t.Errorf("body %q", body)
+	}
+}

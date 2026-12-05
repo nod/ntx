@@ -39,6 +39,8 @@ func (h *Handler) Mount(r chi.Router) {
 		r.Get("/admin/posts/{id}/pending", h.PendingChanges)
 		r.Post("/admin/posts/{id}/pending/publish", h.PublishChanges)
 		r.Post("/admin/posts/{id}/pending/discard", h.DiscardChanges)
+		// Not tied to a post: anyone who can open the editor can upload.
+		r.Post("/admin/media", h.MediaUpload)
 	})
 
 	r.Group(func(r chi.Router) {
