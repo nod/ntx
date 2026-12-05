@@ -55,6 +55,16 @@ Config is resolved in this order (later wins):
 | `themes_path` | folder of themes, default `./themes` |
 | `platform_hostname` | required; bare hostname where root signs in before any site exists. No site may use it |
 | `root_password_hash` | required; bcrypt hash of root's password |
+| `media_store` | where uploaded images go: `"fs"` (default) or `"s3"`; see [Images](#images) |
+| `media_path` | `fs` only: the storage folder, default `./media`; created at startup |
+| `media_max_upload_mb` | largest upload, 1 to 100, default 20 |
+| `media_s3_endpoint` | `s3` only, required: an `http://` or `https://` URL with no path |
+| `media_s3_region` | `s3` only: default `auto` (what R2 expects; MinIO accepts any) |
+| `media_s3_bucket` | `s3` only, required |
+| `media_s3_prefix` | `s3` only: optional key prefix inside the bucket, e.g. `ntx/` |
+| `media_s3_access_key_id` | `s3` only, required |
+| `media_s3_secret_access_key` | `s3` only, required; better set as `NTX_MEDIA_S3_SECRET_ACCESS_KEY` |
+| `media_s3_path_style` | `s3` only: `true` for MinIO and most self-hosted servers |
 
 `gen-config` writes all of these with comments, generating `session_secret` and
 `encryption_key`. `ntx hash-password` prints a hash for `root_password_hash`
@@ -273,6 +283,67 @@ instead of silently replacing their work. The editor comes back with your
 version and nothing saved; saving again from that page replaces their changes
 with yours.
 
+## Images
+
+Anyone who can open the post editor can add images: site admins and every
+contributor, with or without **can publish**. Drop image files anywhere on the
+editor page, paste one into the body (a screenshot, say), or use **add image**.
+Each file gets a placeholder on its own line at the cursor,
+`![Uploading photo.jpg… #1]()`, which becomes `![photo](/media/<name>)` once
+the upload finishes, even if you've kept typing. Several files upload one at a
+time, in order. If an upload is refused, its placeholder is removed and the
+reason shows above the body. Saving waits until every upload has finished.
+
+- **Types.** JPEG, PNG, GIF and WebP, checked by their content, not their file
+  name. SVG isn't accepted.
+- **Size.** Up to `media_max_upload_mb` (20 MB by default) and 50 megapixels.
+- **Shrinking.** A JPEG or PNG longer than 2048 px on either side is scaled
+  down so its longest side is 2048 px. GIFs, WebP images and animated PNGs are
+  stored exactly as uploaded, at any size.
+- **Metadata is kept.** EXIF (including **GPS location** and orientation), XMP
+  and colour profiles stay in the stored image, shrunk or not. Remove location
+  from a photo before uploading it if you don't want it published.
+- **Public immediately.** An image is public at its URL as soon as it uploads,
+  even if the post it's in is a draft or waiting for review. There is no media
+  library: images can't be listed, reused or deleted from the browser, and
+  ones a post no longer uses stay in storage.
+- **Served by the site.** Images load from the site's own hostname at
+  `/media/<name>`, whichever storage is configured, and are cached for a year
+  (stored images never change).
+- **Deleted with the site.** Deleting a site deletes its images.
+
+Each site's images are kept in a folder named after its key: `<media_path>/<key>/`
+on disk, or `<media_s3_prefix><key>/` in a bucket. Behind a reverse proxy, raise
+its upload limit to match (nginx's default is 1 MB; see
+[Reverse proxy](#reverse-proxy-nginx)).
+
+### Storing images in a bucket
+
+Any S3-compatible service works. ntx checks the bucket at startup and refuses
+to start if it can't reach it. The bucket can stay private: readers never see
+its address.
+
+Cloudflare R2:
+
+```toml
+media_store              = "s3"
+media_s3_endpoint        = "https://<account id>.r2.cloudflarestorage.com"
+media_s3_region          = "auto"
+media_s3_bucket          = "ntx-images"
+media_s3_access_key_id   = "<R2 access key id>"
+# media_s3_secret_access_key: set NTX_MEDIA_S3_SECRET_ACCESS_KEY instead
+```
+
+MinIO:
+
+```toml
+media_store              = "s3"
+media_s3_endpoint        = "http://localhost:9000"
+media_s3_bucket          = "ntx-images"
+media_s3_access_key_id   = "<access key>"
+media_s3_path_style      = true
+```
+
 ## Content sections
 
 Sections are URL namespaces backed by theme templates. Each section maps a slug
@@ -298,8 +369,8 @@ This serves, on that site's hostname:
 - `GET /projects/two` → `templates/sections/projects/two/index.html`
 
 Section and page slugs must each be a single path segment (letters, digits,
-`.`, `-`, `_`). The section slugs `blog`, `static`, `admin`, `about`, `auth` and
-`invite` are reserved for built-in routes. A save with invalid JSON or an invalid
+`.`, `-`, `_`). The section slugs `blog`, `static`, `admin`, `about`, `auth`,
+`invite` and `media` are reserved for built-in routes. A save with invalid JSON or an invalid
 slug is rejected and changes nothing. A page whose template is missing from the
 theme 404s.
 
@@ -333,10 +404,14 @@ subdirectory named after its key:
 | `/blog/<slug>` | `out/<key>/blog/<slug>/index.html` |
 | `/<section>/<page>` | `out/<key>/<section>/<page>/index.html` |
 | `static/**` | `out/<key>/static/**` (copied verbatim) |
+| `/media/<name>` | `out/<key>/media/<name>` (every image the site has uploaded) |
 
 So a site with key `mysite` gets its deployable tree at `out/mysite/`, and
 each site is published independently. Only published posts, and only their
-tags, are included. `static/` comes from the site's theme.
+tags, are included. `static/` comes from the site's theme. `media/` holds the
+site's uploaded images, read from whichever storage is configured, so the
+posts' `/media/...` links work when the tree is served at the site's root. If
+an image can't be read, that site's generate fails.
 
 Admin routes are not generated. The `/about` redirect belongs in your web server config, not the static output.
 
@@ -389,14 +464,16 @@ WantedBy=multi-user.target
 `proxy_set_header Host $host;` is not optional: ntx picks the site from the
 `Host` header, so a proxy that rewrites it will make every request 404. Also
 forward the client address and scheme, and list the proxy's address in
-`trusted_proxies` (the default covers a proxy on the same machine). Add one
-`server` block per site, plus one for `platform_hostname`, all proxying to the
-same ntx port:
+`trusted_proxies` (the default covers a proxy on the same machine). Raise
+`client_max_body_size` on site blocks to at least `media_max_upload_mb` plus a
+little, or image uploads over nginx's 1 MB default fail. Add one `server` block
+per site, plus one for `platform_hostname`, all proxying to the same ntx port:
 
 ```nginx
 server {
     listen 443 ssl;
     server_name mysite.com;
+    client_max_body_size 21m;   # media_max_upload_mb + room for the form
 
     location / {
         proxy_pass http://127.0.0.1:8080;
@@ -426,6 +503,7 @@ server {
 /etc/ntx/ntx.toml           # config (mode 600, owned by service user)
 /var/lib/ntx/ntx.db         # database — shared by every site
 /var/lib/ntx/themes/        # themes        → themes_path
+/var/lib/ntx/media/         # images (fs)   → media_path
 ```
 
 ## Dev mode

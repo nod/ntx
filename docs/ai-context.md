@@ -44,6 +44,7 @@ internal/
   auth/auth.go                 # Manager (Login/Logout/Middleware), Actor, RootDigest, bcrypt helpers
   auth/limiter.go              # failure-only sign-in limiter, per client IP
   themes/themes.go             # List and Dir: safe theme lookup under themes_path
+  media/                       # uploaded images: Store (FS, S3), key/name rules, Prepare (sniff, cap, shrink, metadata)
   adminui/                     # embedded admin templates + assets (not themed)
   sitereg/registry.go          # in-memory hostname → site map, reloaded after site writes
   sitectx/sitectx.go           # request context: resolved *models.Site, or the platform-host flag
@@ -53,6 +54,7 @@ internal/
   handlers/signin.go           # /auth/start, /auth/callback, /invite/{token}
   handlers/members.go          # /admin/members, /admin/invites
   handlers/users.go            # /admin/platform/users
+  handlers/media.go            # POST /admin/media (upload), GET /media/{name} (serve)
   server/server.go             # middleware stack and host resolution around Mount
 themes/{default,blog,nerdtx}/  # shipped themes: templates/ and static/
 docs/                          # documentation
@@ -74,10 +76,18 @@ type Config struct {
     ThemesPath       string         // default ./themes
     PlatformHostname string         // required, bare host, lowercased
     RootPasswordHash string         // required, valid bcrypt
+    Media            MediaConfig    // media_* keys
+}
+
+type MediaConfig struct {
+    Store          string         // media_store: "fs" (default) or "s3"
+    Path           string         // media_path, default ./media
+    MaxUploadBytes int64          // media_max_upload_mb (1–100, default 20) << 20
+    S3             media.S3Config // media_s3_*: endpoint, region (default "auto"), bucket, prefix, keys, path_style
 }
 ```
 
-`Load` rejects the legacy keys `site`, `global_admin_password_hash`, `template_path` and `static_path`, naming the key and pointing to `docs/usage.md`. Don't add fallbacks for the required secrets.
+Every `media_*` key has a `SetDefault`, which is what lets `AutomaticEnv` reach it (`NTX_MEDIA_S3_SECRET_ACCESS_KEY`). A new key needs one too. `Load` rejects the legacy keys `site`, `global_admin_password_hash`, `template_path` and `static_path`, naming the key and pointing to `docs/usage.md`. Don't add fallbacks for the required secrets.
 
 ## Data model
 
@@ -109,17 +119,29 @@ Then `(*handlers.Handler).Mount` registers the routes (`internal/handlers/routes
 | Route | Notes |
 |---|---|
 | `GET /`, `/about`, `/blog`, `/blog/{slug}`, `/static/*` | public, from the site's theme |
+| `GET /media/{name}` | an uploaded image from the site's folder; 404 for a name not matching `media.NameRe`, 502 (logged) for a storage error |
 | `GET /{section}/{page}` | registered last; static segments win in chi |
 | `/admin/assets/*` | embedded CSS/JS |
 | `GET/POST /admin/login`, `POST /admin/logout` | root sign-in on any site host or the platform host; the provider button on sites that have one |
 | `/auth/start`, `/auth/callback`, `/invite/{token}` | SSO and invites; site hosts only |
 | `/admin/posts...` | `RequireMember`, then per-action `authz` checks |
+| `POST /admin/media` | `RequireMember`; image upload from the editor, JSON in and out |
 | `/admin/members...`, `/admin/invites/...`, `/admin/settings` | `RequireSiteAdmin`: needs a site, otherwise 404 (e.g. on the platform host) |
 | `/admin/platform/sites...`, `/admin/platform/users...` | `RequirePlatform`: root and platform admins, on any host they're signed in on |
 
 Each handler that needs a site goes through `h.serve(w, r, func(w, r, site *models.Site))`, the single place an unresolved site becomes a 404. Theme templates render through `h.render(w, site, name, data)`, which merges `SiteName`, `SiteURL` (the hostname) and `SiteDescription`. Admin pages render through `h.admin(w, r, page, data)`, which adds `Actor`, `Site` and `Error` and uses `adminui`.
 
 After any write to sites or sections, call `Registry.Reload()`. ntx is single-instance, so the in-memory registry is the cache.
+
+## Images (`internal/media`, `internal/handlers/media.go`)
+
+The design is `docs/superpowers/specs/2026-11-30-image-uploads-design.md`.
+
+- **Store.** `media.Store` has `Put`, `Open` (an `*Object`: `io.ReadSeekCloser`, size, mod time), `List` and `DeletePrefix`. It has two implementations: `FS` (`<media_path>/<key>/<name>`, written to a temp file and renamed) and `S3` (minio-go, `<media_s3_prefix><key>/<name>`). `openMedia` in `main.go` builds the configured one; with S3 it runs `Check` (the bucket exists, the credentials work) under a 10 s timeout, so a bad bucket fails startup. Handlers get it as `Deps.Media`; tests use `FS` on a temp dir. `TestS3Contract` runs the shared contract (`testStore`) against an in-process gofakes3; set `NTX_TEST_S3_ENDPOINT`, `NTX_TEST_S3_BUCKET`, `NTX_TEST_S3_ACCESS_KEY_ID` and `NTX_TEST_S3_SECRET_ACCESS_KEY` to run it against a real server too.
+- **Keys.** A key is `<site key>/<name>`: the site key passes `validate.Key`, and the name matches `media.NameRe` (`^[0-9a-f]{16}-[a-z0-9-]{1,40}\.(jpg|png|gif|webp)$`). Every store method refuses anything else with `ErrBadKey`, and `List` yields only keys of that form. A key always comes from the resolved site and a checked name, never from the request directly.
+- **Upload.** `MediaUpload` reads the multipart `file` part (`MaxBytesReader` at `MaxUploadBytes` plus 64 KB for framing), then `media.Prepare`. `Prepare` sniffs the type (`http.DetectContentType`: JPEG, PNG, GIF and WebP only, so no SVG), refuses more than 50 megapixels from `image.DecodeConfig` before any decode, and shrinks a JPEG or PNG whose longest side is over 2048 px. Shrinking runs one at a time across the process (a semaphore), resamples with `draw.CatmullRom.Transform` (not `Scale`, whose scratch buffer is about 200 MB for a 12 MP photo), and copies the original's JPEG `APP1` and `APP2 ICC_PROFILE` segments, or its PNG `iCCP`/`eXIf`/`tEXt`/`iTXt`/`zTXt`/`pHYs`/`sRGB`/`gAMA`/`cHRM` chunks, into the output verbatim. GIF, WebP, animated PNG and anything 2048 px or smaller are stored byte for byte. The stored name is `media.NewName` (random hex plus a sanitised stem, with the extension from the sniffed type), and the reply is `201 {"url": "/media/<name>", "alt": media.AltText(filename)}`. Errors are `{"error": "..."}` with 400/413/415/500; storage errors are logged and never echoed.
+- **Deadlines.** The upload and serve handlers move the connection's read and write deadlines to 60 s with `http.ResponseController` (`extendDeadlines`); the server-wide 5 s/10 s timeouts would cut off a large image.
+- **Site delete.** `PlatformDeleteSite` calls `DeletePrefix("<key>/")` after the database delete; a failure is logged, not shown. Site keys can be reused, so this is what keeps a new site from inheriting the old one's images.
 
 ## Auth (`internal/auth`)
 
@@ -150,7 +172,7 @@ Theme layout:
 
 One template function is registered: `join` (wraps `strings.Join`).
 
-Admin templates live in `internal/adminui/templates/` (embedded) and are **not** part of themes. Their JS is `assets/admin.js`, driven by `data-` attributes (`data-slug-source`, `data-filter-list`, `data-confirm`), because the CSP forbids inline scripts.
+Admin templates live in `internal/adminui/templates/` (embedded) and are **not** part of themes. Their JS is `assets/admin.js`, driven by `data-` attributes (`data-slug-source`, `data-filter-list`, `data-confirm`, and the editor's `data-upload`, `data-upload-pick` and `data-upload-input`), because the CSP forbids inline scripts. The upload code has no automated test; check drop, paste, the button, a refused file and save-while-uploading in a browser after changing it.
 
 ## Static site generation (`internal/handlers/generate.go`)
 
@@ -159,7 +181,8 @@ Admin templates live in `internal/adminui/templates/` (embedded) and are **not**
 2. the blog index (published posts, unfiltered);
 3. each published post;
 4. each section page;
-5. a copy of the theme's `static/`.
+5. a copy of the theme's `static/`;
+6. every image under the site's media prefix, into `media/<name>` (`List` then `Open`; any error fails the site).
 
 Admin routes and the `/about` redirect are not generated. Tag filtering isn't static-compatible.
 
@@ -186,7 +209,8 @@ Don't add a route for content that fits sections; define a section in the site's
 - **No CGo.** SQLite is `modernc.org/sqlite` via `glebarez/sqlite`.
 - **Tenant isolation.** Every content query goes through `PostStore.ForSite` or a site ID taken from `sitectx`. Never trust an ID from the request without scoping it to the resolved site.
 - **Host-bound sessions.** Never accept a session on a host other than the one it was issued for.
-- **No path from the browser.** Theme names, site keys, and section and page slugs are validated (`internal/validate`) before they touch the filesystem.
+- **No path from the browser.** Theme names, site keys, section and page slugs, and image names are validated (`internal/validate`, `media.CheckKey`) before they touch the filesystem or a bucket.
+- **Images are public and immutable.** An uploaded image is public as soon as it's stored, and a stored file never changes (it's served with a one-year `immutable` cache). Never overwrite a key; a new upload always gets a new name.
 - **Markdown safety.** Post bodies render through goldmark, which drops raw HTML by default. Don't enable unsafe rendering.
 - **Single instance.** The registry and the limiter are in memory. Running several processes against one database isn't supported.
 - **Unique fields.** A write to a unique value (email, membership, identity, site key and hostname, sections, invite, tag) runs its pre-check and the write inside `retryOnDuplicate`: if another request took the value after the check, the write is retried once in a fresh savepoint, and the check then returns its usual form error (or finds the row). Post slugs have no pre-check; `slugTaken` turns the unique index's error into a form error. Never let a unique-constraint error reach a handler as a 500. Tags are resolved in sorted order, so two transactions creating the same new tags can't deadlock.
@@ -203,3 +227,6 @@ Don't add a route for content that fits sections; define a section in the site's
 | `github.com/yuin/goldmark` | Markdown rendering |
 | `golang.org/x/crypto` | bcrypt |
 | `github.com/spf13/cobra` | CLI commands |
+| `github.com/minio/minio-go/v7` | S3-compatible image storage |
+| `golang.org/x/image` | Catmull-Rom resampling (`draw`), WebP decoding |
+| `github.com/johannesboyne/gofakes3` | tests only: in-process S3 server |

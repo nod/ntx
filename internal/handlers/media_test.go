@@ -395,6 +395,25 @@ func TestGenerateCopiesImages(t *testing.T) {
 	}
 }
 
+func TestEditorOffersImageUpload(t *testing.T) {
+	e := newEnv(t)
+	rec := e.do(http.MethodGet, hostA, "/admin/posts/new", nil, e.contributor())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`data-upload="/admin/media"`,
+		`type="file"`,
+		`accept="image/jpeg,image/png,image/gif,image/webp"`,
+		`id="upload-error"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("editor lacks %s", want)
+		}
+	}
+}
+
 func TestGenerateFailsOnImageError(t *testing.T) {
 	e := newEnv(t)
 	e.h.d.Media = brokenStore{err: errors.New("bucket on fire")}
