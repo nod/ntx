@@ -161,3 +161,100 @@ func TestEnvVarOverride(t *testing.T) {
 		t.Errorf("expected NTX_PORT to override port, got %d", cfg.Port)
 	}
 }
+
+func TestMediaDefaults(t *testing.T) {
+	cfg, err := load(t, base())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := cfg.Media
+	if m.Store != "fs" || m.Path != "./media" || m.MaxUploadBytes != 20<<20 || m.S3.Region != "auto" {
+		t.Errorf("media defaults = %+v", m)
+	}
+}
+
+func TestMediaStoreMustBeKnown(t *testing.T) {
+	_, err := load(t, base()+line("media_store", "ftp"))
+	if err == nil || !strings.Contains(err.Error(), "media_store") {
+		t.Errorf("err = %v, want one naming media_store", err)
+	}
+}
+
+// s3Settings are the four keys an s3 store requires.
+var s3Settings = [][2]string{
+	{"media_s3_endpoint", "http://localhost:9000"},
+	{"media_s3_bucket", "b"},
+	{"media_s3_access_key_id", "id"},
+	{"media_s3_secret_access_key", "sec"},
+}
+
+// s3Config returns a valid config using the s3 store, with value in place
+// of key's (and without key at all when value is "").
+func s3Config(key, value string) string {
+	content := base() + line("media_store", "s3")
+	for _, kv := range s3Settings {
+		v := kv[1]
+		if kv[0] == key {
+			if v = value; v == "" {
+				continue
+			}
+		}
+		content += line(kv[0], v)
+	}
+	return content
+}
+
+func TestMediaS3RequiresSettings(t *testing.T) {
+	if _, err := load(t, s3Config("", "")); err != nil {
+		t.Fatalf("complete s3 settings rejected: %v", err)
+	}
+	for _, kv := range s3Settings {
+		_, err := load(t, s3Config(kv[0], ""))
+		if err == nil || !strings.Contains(err.Error(), kv[0]) {
+			t.Errorf("without %s: err = %v, want one naming it", kv[0], err)
+		}
+	}
+}
+
+func TestMediaS3EndpointMustBeURL(t *testing.T) {
+	for _, ep := range []string{"localhost:9000", "ftp://x", "http://"} {
+		_, err := load(t, s3Config("media_s3_endpoint", ep))
+		if err == nil || !strings.Contains(err.Error(), "media_s3_endpoint") {
+			t.Errorf("endpoint %q: err = %v, want one naming media_s3_endpoint", ep, err)
+		}
+	}
+}
+
+func TestMediaMaxUploadBounds(t *testing.T) {
+	for _, n := range []string{"0", "101"} {
+		_, err := load(t, base()+"media_max_upload_mb = "+n+"\n")
+		if err == nil || !strings.Contains(err.Error(), "media_max_upload_mb") {
+			t.Errorf("media_max_upload_mb = %s: err = %v, want one naming it", n, err)
+		}
+	}
+	cfg, err := load(t, base()+"media_max_upload_mb = 100\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Media.MaxUploadBytes != 100<<20 {
+		t.Errorf("MaxUploadBytes = %d, want %d", cfg.Media.MaxUploadBytes, 100<<20)
+	}
+}
+
+func TestMediaS3FromEnv(t *testing.T) {
+	t.Setenv("NTX_MEDIA_STORE", "s3")
+	t.Setenv("NTX_MEDIA_S3_ENDPOINT", "http://localhost:9000")
+	t.Setenv("NTX_MEDIA_S3_BUCKET", "b")
+	t.Setenv("NTX_MEDIA_S3_ACCESS_KEY_ID", "id")
+	t.Setenv("NTX_MEDIA_S3_SECRET_ACCESS_KEY", "sec")
+	t.Setenv("NTX_MEDIA_S3_PATH_STYLE", "true")
+	cfg, err := load(t, base())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := cfg.Media.S3
+	if cfg.Media.Store != "s3" || s.Endpoint != "http://localhost:9000" || s.Bucket != "b" ||
+		s.AccessKeyID != "id" || s.SecretAccessKey != "sec" || !s.PathStyle {
+		t.Errorf("media from env = %+v", cfg.Media)
+	}
+}

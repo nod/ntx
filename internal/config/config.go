@@ -7,11 +7,13 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"strings"
 
 	"github.com/spf13/viper"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/nod/ntx/internal/media"
 	"github.com/nod/ntx/internal/validate"
 )
 
@@ -26,6 +28,15 @@ type Config struct {
 	ThemesPath       string
 	PlatformHostname string // lowercased
 	RootPasswordHash string
+	Media            MediaConfig
+}
+
+// MediaConfig says where uploaded images are stored.
+type MediaConfig struct {
+	Store          string // "fs" or "s3"
+	Path           string // fs: the storage folder
+	MaxUploadBytes int64  // media_max_upload_mb << 20
+	S3             media.S3Config
 }
 
 // raw mirrors the TOML shape before parsing and validation.
@@ -40,6 +51,17 @@ type raw struct {
 	ThemesPath       string   `mapstructure:"themes_path"`
 	PlatformHostname string   `mapstructure:"platform_hostname"`
 	RootPasswordHash string   `mapstructure:"root_password_hash"`
+
+	MediaStore             string `mapstructure:"media_store"`
+	MediaPath              string `mapstructure:"media_path"`
+	MediaMaxUploadMB       int    `mapstructure:"media_max_upload_mb"`
+	MediaS3Endpoint        string `mapstructure:"media_s3_endpoint"`
+	MediaS3Region          string `mapstructure:"media_s3_region"`
+	MediaS3Bucket          string `mapstructure:"media_s3_bucket"`
+	MediaS3Prefix          string `mapstructure:"media_s3_prefix"`
+	MediaS3AccessKeyID     string `mapstructure:"media_s3_access_key_id"`
+	MediaS3SecretAccessKey string `mapstructure:"media_s3_secret_access_key"`
+	MediaS3PathStyle       bool   `mapstructure:"media_s3_path_style"`
 }
 
 // legacyKeys are settings from the config-file era of sites. A config that
@@ -54,6 +76,18 @@ func Load(cfgFile string) (*Config, error) {
 	v.SetDefault("port", 8080)
 	v.SetDefault("themes_path", "./themes")
 	v.SetDefault("dev", false)
+	// Every media key needs a default: AutomaticEnv only reaches keys viper
+	// already knows about.
+	v.SetDefault("media_store", "fs")
+	v.SetDefault("media_path", "./media")
+	v.SetDefault("media_max_upload_mb", 20)
+	v.SetDefault("media_s3_endpoint", "")
+	v.SetDefault("media_s3_region", "auto")
+	v.SetDefault("media_s3_bucket", "")
+	v.SetDefault("media_s3_prefix", "")
+	v.SetDefault("media_s3_access_key_id", "")
+	v.SetDefault("media_s3_secret_access_key", "")
+	v.SetDefault("media_s3_path_style", false)
 
 	v.SetEnvPrefix("NTX")
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
@@ -120,6 +154,11 @@ func Load(cfgFile string) (*Config, error) {
 		proxies = append(proxies, pfx)
 	}
 
+	mc, err := mediaConfig(r)
+	if err != nil {
+		return nil, err
+	}
+
 	return &Config{
 		BindAddr:         r.BindAddr,
 		Port:             r.Port,
@@ -131,7 +170,53 @@ func Load(cfgFile string) (*Config, error) {
 		ThemesPath:       r.ThemesPath,
 		PlatformHostname: host,
 		RootPasswordHash: r.RootPasswordHash,
+		Media:            mc,
 	}, nil
+}
+
+func mediaConfig(r raw) (MediaConfig, error) {
+	mc := MediaConfig{
+		Store:          r.MediaStore,
+		Path:           r.MediaPath,
+		MaxUploadBytes: int64(r.MediaMaxUploadMB) << 20,
+		S3: media.S3Config{
+			Endpoint:        r.MediaS3Endpoint,
+			Region:          r.MediaS3Region,
+			Bucket:          r.MediaS3Bucket,
+			Prefix:          r.MediaS3Prefix,
+			AccessKeyID:     r.MediaS3AccessKeyID,
+			SecretAccessKey: r.MediaS3SecretAccessKey,
+			PathStyle:       r.MediaS3PathStyle,
+		},
+	}
+	if r.MediaMaxUploadMB < 1 || r.MediaMaxUploadMB > 100 {
+		return mc, fmt.Errorf("media_max_upload_mb must be between 1 and 100, got %d", r.MediaMaxUploadMB)
+	}
+	switch mc.Store {
+	case "fs":
+		if mc.Path == "" {
+			return mc, fmt.Errorf("media_path must be set when media_store is \"fs\"")
+		}
+	case "s3":
+		required := []struct{ key, value string }{
+			{"media_s3_endpoint", mc.S3.Endpoint},
+			{"media_s3_bucket", mc.S3.Bucket},
+			{"media_s3_access_key_id", mc.S3.AccessKeyID},
+			{"media_s3_secret_access_key", mc.S3.SecretAccessKey},
+		}
+		for _, f := range required {
+			if f.value == "" {
+				return mc, fmt.Errorf("%s must be set when media_store is \"s3\"", f.key)
+			}
+		}
+		u, err := url.Parse(mc.S3.Endpoint)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || (u.Path != "" && u.Path != "/") {
+			return mc, fmt.Errorf("media_s3_endpoint %q must be an http:// or https:// URL with no path (e.g. \"https://<account>.r2.cloudflarestorage.com\")", mc.S3.Endpoint)
+		}
+	default:
+		return mc, fmt.Errorf("media_store must be \"fs\" or \"s3\", got %q", mc.Store)
+	}
+	return mc, nil
 }
 
 // checkBcryptHash rejects anything that is not a well-formed bcrypt hash.

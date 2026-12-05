@@ -187,6 +187,21 @@ encryption_key     = ""            # required: 32 random bytes, base64 (generate
 themes_path        = "./themes"    # one folder per theme: <name>/templates, <name>/static
 platform_hostname  = "localhost"   # where root signs in before any site exists
 root_password_hash = ""            # required: bcrypt hash (ntx hash-password)
+
+# Uploaded images: a folder on this server ("fs") or an S3-compatible bucket
+# ("s3": Cloudflare R2, MinIO, AWS). Each site's images go in <site key>/.
+media_store              = "fs"
+media_path               = "./media"   # fs only: the storage folder
+# media_max_upload_mb      = 20          # per upload, 1-100
+
+# s3 only:
+# media_s3_endpoint        = ""          # e.g. "https://<account>.r2.cloudflarestorage.com", "http://localhost:9000"
+# media_s3_region          = "auto"      # "auto" suits R2; MinIO accepts any
+# media_s3_bucket          = ""
+# media_s3_prefix          = ""          # optional key prefix inside the bucket, e.g. "ntx/"
+# media_s3_access_key_id   = ""
+# media_s3_secret_access_key = ""        # prefer NTX_MEDIA_S3_SECRET_ACCESS_KEY
+# media_s3_path_style      = false       # true for MinIO and most self-hosted servers
 `
 
 // app is the wired-up application shared by serve and generate.
