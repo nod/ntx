@@ -70,8 +70,9 @@ func testJPEG(t *testing.T, w, h int) []byte {
 	return buf.Bytes()
 }
 
-// pngClaiming is a PNG whose header claims w×h, with no image data.
-func pngClaiming(w, h uint32) []byte {
+// pngClaiming is a PNG whose header claims an RGBA w×h at the given bit
+// depth, with no image data.
+func pngClaiming(w, h uint32, depth byte) []byte {
 	chunk := func(typ string, data []byte) []byte {
 		b := binary.BigEndian.AppendUint32(nil, uint32(len(data)))
 		b = append(append(b, typ...), data...)
@@ -79,7 +80,7 @@ func pngClaiming(w, h uint32) []byte {
 	}
 	ihdr := binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(nil, w), h)
 	out := []byte("\x89PNG\r\n\x1a\n")
-	out = append(out, chunk("IHDR", append(ihdr, 8, 6, 0, 0, 0))...)
+	out = append(out, chunk("IHDR", append(ihdr, depth, 6, 0, 0, 0))...)
 	return append(out, chunk("IEND", nil)...)
 }
 
@@ -219,7 +220,9 @@ func TestMediaUploadRejects(t *testing.T) {
 		http.StatusBadRequest, "No image was sent.")
 	check("truncated", e.upload(hostA, "cut.jpg", testJPEG(t, 4000, 3000)[:2000], c),
 		http.StatusBadRequest, "That image couldn't be read.")
-	check("too many pixels", e.upload(hostA, "huge.png", pngClaiming(10000, 10000), c),
+	check("too costly to decode", e.upload(hostA, "deep.png", pngClaiming(7000, 7000, 16), c),
+		http.StatusRequestEntityTooLarge, "That image is too large to process. Try a smaller copy of it.")
+	check("too many pixels", e.upload(hostA, "huge.png", pngClaiming(10000, 10000, 8), c),
 		http.StatusRequestEntityTooLarge, "That image is too large (over 50 megapixels).")
 
 	if keys := e.stored("a/"); len(keys) != 0 {

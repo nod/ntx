@@ -145,17 +145,40 @@ func pngWith(t *testing.T, img image.Image, chunks ...pngChunk) []byte {
 	return append(out, b[at:]...)
 }
 
-// pngHeaderOnly is a PNG signature, an IHDR claiming w×h, and IEND.
-func pngHeaderOnly(w, h uint32) []byte {
+// pngHeaderOnly is a PNG signature, an IHDR claiming an 8-bit RGBA w×h,
+// and IEND.
+func pngHeaderOnly(w, h uint32) []byte { return pngHeader(w, h, 8) }
+
+// pngHeader is pngHeaderOnly at the given bit depth.
+func pngHeader(w, h uint32, depth byte) []byte {
 	ihdr := binary.BigEndian.AppendUint32(nil, w)
 	ihdr = binary.BigEndian.AppendUint32(ihdr, h)
-	ihdr = append(ihdr, 8, 6, 0, 0, 0)
+	ihdr = append(ihdr, depth, 6, 0, 0, 0)
 	out := []byte("\x89PNG\r\n\x1a\n")
 	out = append(out, pngChunk{"IHDR", ihdr}.bytes()...)
 	return append(out, pngChunk{"IEND", nil}.bytes()...)
 }
 
-const webp1x1 = "UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=="
+// jpegHeader is SOI, a JFIF APP0 segment (without it DecodeConfig reads on
+// to the scan), a start-of-frame segment (sof 0xc0 baseline, 0xc2
+// progressive) for w×h with one component per sampling byte, and EOI:
+// enough for image.DecodeConfig, nothing to decode.
+func jpegHeader(sof byte, w, h uint16, sampling ...byte) []byte {
+	jfif := appSeg(0, []byte("JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"))
+	seg := []byte{0xff, sof, 0, 0, 8}
+	binary.BigEndian.PutUint16(seg[2:], uint16(8+3*len(sampling)))
+	seg = binary.BigEndian.AppendUint16(seg, h)
+	seg = binary.BigEndian.AppendUint16(seg, w)
+	seg = append(seg, byte(len(sampling)))
+	for i, s := range sampling {
+		seg = append(seg, byte(i+1), s, 0)
+	}
+	out := append([]byte{0xff, 0xd8}, jfif...)
+	out = append(out, seg...)
+	return append(out, 0xff, 0xd9)
+}
+
+const webp1x1 ="UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=="
 
 func prepare(t *testing.T, in []byte) *Prepared {
 	t.Helper()
@@ -312,6 +335,40 @@ func TestPrepareRejectsTooManyPixels(t *testing.T) {
 	}
 	if _, err := Prepare(pngHeaderOnly(7000, 7000)); errors.Is(err, ErrTooManyPixels) {
 		t.Errorf("7000×7000 is under the cap but got %v", err)
+	}
+}
+
+// Under 50 megapixels can still be too much to decode: a 16-bit PNG takes 8
+// bytes a pixel, and a progressive JPEG also keeps every DCT coefficient as
+// an int32. Those are refused before decoding; ordinary photos are not.
+func TestPrepareRefusesCostlyDecode(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		in   []byte
+	}{
+		{"16-bit PNG, 49 MP", pngHeader(7000, 7000, 16)},
+		{"progressive 4:4:4 JPEG, 49 MP", jpegHeader(0xc2, 7000, 7000, 0x11, 0x11, 0x11)},
+	} {
+		if _, err := Prepare(c.in); !errors.Is(err, ErrTooCostly) {
+			t.Errorf("%s: %v, want ErrTooCostly", c.name, err)
+		}
+	}
+	for _, c := range []struct {
+		name string
+		in   []byte
+	}{
+		{"baseline 4:2:0 JPEG, 49 MP", jpegHeader(0xc0, 7000, 7000, 0x22, 0x11, 0x11)},
+		{"progressive 4:2:0 JPEG, 24 MP", jpegHeader(0xc2, 6000, 4000, 0x22, 0x11, 0x11)},
+		{"8-bit PNG, 49 MP", pngHeader(7000, 7000, 8)},
+	} {
+		// These have no image data, so the decode after the check fails;
+		// what matters is that the check let them through to it.
+		if _, _, err := image.DecodeConfig(bytes.NewReader(c.in)); err != nil {
+			t.Fatalf("%s: fixture unreadable: %v", c.name, err)
+		}
+		if _, err := Prepare(c.in); errors.Is(err, ErrTooCostly) {
+			t.Errorf("%s refused as too costly", c.name)
+		}
 	}
 }
 

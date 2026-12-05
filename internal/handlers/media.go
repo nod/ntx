@@ -74,6 +74,8 @@ func (h *Handler) MediaUpload(w http.ResponseWriter, r *http.Request) {
 				uerr = &uploadError{http.StatusUnsupportedMediaType, "Only JPEG, PNG, GIF and WebP images can be uploaded."}
 			case errors.Is(err, media.ErrTooManyPixels):
 				uerr = &uploadError{http.StatusRequestEntityTooLarge, "That image is too large (over 50 megapixels)."}
+			case errors.Is(err, media.ErrTooCostly):
+				uerr = &uploadError{http.StatusRequestEntityTooLarge, "That image is too large to process. Try a smaller copy of it."}
 			case errors.Is(err, media.ErrUnreadable):
 				uerr = &uploadError{http.StatusBadRequest, "That image couldn't be read."}
 			default:

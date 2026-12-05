@@ -5,11 +5,10 @@ import (
 	"encoding/binary"
 )
 
-// jpegMetadata returns the original's APP1 segments (EXIF, XMP) and APP2
-// ICC_PROFILE segments from before the first scan, concatenated in order.
-// Other APP2 segments (MPF) point at data after the image and are dropped.
-func jpegMetadata(data []byte) []byte {
-	var out []byte
+// walkJPEG calls fn with each marker segment before the first scan (marker
+// byte, and the segment from its 0xff through its payload) until fn returns
+// false or the scan starts.
+func walkJPEG(data []byte, fn func(marker byte, seg []byte) bool) {
 	for i := 2; i+4 <= len(data) && data[i] == 0xff; {
 		m := data[i+1]
 		switch {
@@ -17,22 +16,56 @@ func jpegMetadata(data []byte) []byte {
 			i++
 			continue
 		case m == 0xda || m == 0xd9: // start of scan, end of image
-			return out
+			return
 		case m == 0x01 || (m >= 0xd0 && m <= 0xd7): // no length
 			i += 2
 			continue
 		}
 		n := int(binary.BigEndian.Uint16(data[i+2:]))
 		if n < 2 || i+2+n > len(data) {
-			return out
+			return
 		}
-		seg := data[i : i+2+n]
-		if m == 0xe1 || (m == 0xe2 && bytes.HasPrefix(seg[4:], []byte("ICC_PROFILE\x00"))) {
-			out = append(out, seg...)
+		if !fn(m, data[i:i+2+n]) {
+			return
 		}
 		i += 2 + n
 	}
+}
+
+// jpegMetadata returns the original's APP1 segments (EXIF, XMP) and APP2
+// ICC_PROFILE segments from before the first scan, concatenated in order.
+// Other APP2 segments (MPF) point at data after the image and are dropped.
+func jpegMetadata(data []byte) []byte {
+	var out []byte
+	walkJPEG(data, func(m byte, seg []byte) bool {
+		if m == 0xe1 || (m == 0xe2 && bytes.HasPrefix(seg[4:], []byte("ICC_PROFILE\x00"))) {
+			out = append(out, seg...)
+		}
+		return true
+	})
 	return out
+}
+
+// jpegFrame reads the start-of-frame segment: whether the JPEG is
+// progressive, and each component's sampling byte (horizontal factor in the
+// high nibble, vertical in the low). It returns no sampling if there's no
+// readable frame.
+func jpegFrame(data []byte) (progressive bool, sampling []byte) {
+	walkJPEG(data, func(m byte, seg []byte) bool {
+		if m < 0xc0 || m > 0xc2 { // baseline, extended, progressive
+			return true
+		}
+		body := seg[4:] // precision, height, width, count, then 3 bytes a component
+		if len(body) < 6 || len(body) < 6+3*int(body[5]) {
+			return false
+		}
+		progressive = m == 0xc2
+		for k := 0; k < int(body[5]); k++ {
+			sampling = append(sampling, body[6+3*k+1])
+		}
+		return false
+	})
+	return progressive, sampling
 }
 
 // spliceJPEG puts meta right after enc's SOI.
@@ -62,6 +95,16 @@ func walkPNG(data []byte, fn func(typ string, off int, raw []byte) bool) {
 		}
 		i += 12 + n
 	}
+}
+
+// pngInterlaced reports whether data's IHDR asks for Adam7 interlacing.
+func pngInterlaced(data []byte) bool {
+	interlaced := false
+	walkPNG(data, func(typ string, _ int, raw []byte) bool {
+		interlaced = typ == "IHDR" && len(raw) >= 8+13 && raw[8+12] != 0
+		return false
+	})
+	return interlaced
 }
 
 // isAPNG reports whether data is an animated PNG: acTL comes before IDAT.
