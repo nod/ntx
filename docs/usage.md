@@ -297,6 +297,10 @@ reason shows above the body. Saving waits until every upload has finished.
 - **Types.** JPEG, PNG, GIF and WebP, checked by their content, not their file
   name. SVG isn't accepted.
 - **Size.** Up to `media_max_upload_mb` (20 MB by default) and 50 megapixels.
+  A few kinds of image take far more memory to process than their pixel count
+  suggests (16-bit PNGs, large progressive JPEGs), and are refused if
+  processing one would take more than about 200 MB. A JPEG or PNG that can't be
+  read in full (a truncated file, say) is refused at any size.
 - **Shrinking.** A JPEG or PNG longer than 2048 px on either side is scaled
   down so its longest side is 2048 px. GIFs, WebP images and animated PNGs are
   stored exactly as uploaded, at any size.

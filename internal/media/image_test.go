@@ -178,7 +178,7 @@ func jpegHeader(sof byte, w, h uint16, sampling ...byte) []byte {
 	return append(out, 0xff, 0xd9)
 }
 
-const webp1x1 ="UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=="
+const webp1x1 = "UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=="
 
 func prepare(t *testing.T, in []byte) *Prepared {
 	t.Helper()
@@ -386,8 +386,20 @@ func TestPrepareMemoryBounded(t *testing.T) {
 	}
 }
 
+// Review Focus 1: a JPEG or PNG that won't decode is refused at any size,
+// not only when it's big enough to shrink.
 func TestPrepareRejectsCorrupt(t *testing.T) {
-	if _, err := Prepare(jpegWith(t, 4000, 3000)[:2000]); !errors.Is(err, ErrUnreadable) {
-		t.Errorf("truncated JPEG: %v, want ErrUnreadable", err)
+	smallPNG := pngWith(t, pattern(500, 400))
+	for _, c := range []struct {
+		name string
+		in   []byte
+	}{
+		{"truncated 4000 px JPEG", jpegWith(t, 4000, 3000)[:2000]},
+		{"truncated 1000 px JPEG", jpegWith(t, 1000, 1000)[:2000]},
+		{"truncated 500 px PNG", smallPNG[:len(smallPNG)/2]},
+	} {
+		if _, err := Prepare(c.in); !errors.Is(err, ErrUnreadable) {
+			t.Errorf("%s: %v, want ErrUnreadable", c.name, err)
+		}
 	}
 }

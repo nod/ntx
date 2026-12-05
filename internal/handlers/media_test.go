@@ -220,6 +220,8 @@ func TestMediaUploadRejects(t *testing.T) {
 		http.StatusBadRequest, "No image was sent.")
 	check("truncated", e.upload(hostA, "cut.jpg", testJPEG(t, 4000, 3000)[:2000], c),
 		http.StatusBadRequest, "That image couldn't be read.")
+	check("truncated small", e.upload(hostA, "cut-small.jpg", testJPEG(t, 1000, 1000)[:2000], c),
+		http.StatusBadRequest, "That image couldn't be read.")
 	check("too costly to decode", e.upload(hostA, "deep.png", pngClaiming(7000, 7000, 16), c),
 		http.StatusRequestEntityTooLarge, "That image is too large to process. Try a smaller copy of it.")
 	check("too many pixels", e.upload(hostA, "huge.png", pngClaiming(10000, 10000, 8), c),

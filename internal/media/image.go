@@ -50,13 +50,15 @@ var exts = map[string]string{
 	"image/webp": "webp",
 }
 
-// shrinking lets one shrink run at a time across the process, so concurrent
-// uploads can't multiply decode memory.
-var shrinking = make(chan struct{}, 1)
+// decoding lets one full decode (and shrink) run at a time across the
+// process, so concurrent uploads can't multiply decode memory.
+var decoding = make(chan struct{}, 1)
 
-// Prepare checks an upload's type by its content and its pixel count, and
-// shrinks a JPEG or PNG whose longest side is over MaxSide to MaxSide,
-// keeping its metadata. Anything else comes back byte for byte.
+// Prepare checks an upload's type by its content, its pixel count and its
+// decode cost. Every JPEG and PNG is decoded in full, so a corrupt one is
+// refused rather than stored; one whose longest side is over MaxSide is
+// shrunk to MaxSide, keeping its metadata. Anything else comes back byte for
+// byte.
 func Prepare(data []byte) (*Prepared, error) {
 	ct := http.DetectContentType(data)
 	ext, ok := exts[ct]
@@ -74,26 +76,31 @@ func Prepare(data []byte) (*Prepared, error) {
 		return nil, ErrTooManyPixels
 	}
 	p := &Prepared{Data: data, Ext: ext, ContentType: ct}
-	if ext == "gif" || ext == "webp" || max(cfg.Width, cfg.Height) <= MaxSide || (ext == "png" && isAPNG(data)) {
+	if ext == "gif" || ext == "webp" {
 		return p, nil
 	}
 	if decodeCost(data, ext, cfg) > MaxDecodeBytes {
 		return nil, ErrTooCostly
 	}
-	if p.Data, err = shrink(data, ext, cfg.Width, cfg.Height); err != nil {
+	decoding <- struct{}{}
+	defer func() { <-decoding }()
+	src, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUnreadable, err)
+	}
+	if max(cfg.Width, cfg.Height) <= MaxSide || (ext == "png" && isAPNG(data)) {
+		return p, nil
+	}
+	if p.Data, err = shrink(src, data, ext, cfg.Width, cfg.Height); err != nil {
 		return nil, err
 	}
 	return p, nil
 }
 
-func shrink(data []byte, ext string, w, h int) ([]byte, error) {
-	shrinking <- struct{}{}
-	defer func() { <-shrinking }()
-
-	src, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUnreadable, err)
-	}
+// shrink scales the decoded src down to MaxSide on its longest side and
+// re-encodes it with the original data's metadata. The caller holds the
+// decoding slot.
+func shrink(src image.Image, data []byte, ext string, w, h int) ([]byte, error) {
 	r := image.Rect(0, 0, w, h)
 	if w >= h {
 		r.Max = image.Pt(MaxSide, scaled(h, w))
