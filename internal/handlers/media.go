@@ -9,7 +9,10 @@ import (
 	"log"
 	"mime/multipart"
 	"net/http"
+	"path"
 	"time"
+
+	"github.com/go-chi/chi/v5"
 
 	"github.com/nod/ntx/internal/media"
 	"github.com/nod/ntx/internal/models"
@@ -86,6 +89,41 @@ func (h *Handler) MediaUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]string{"url": "/media/" + name, "alt": media.AltText(filename)})
+	})
+}
+
+// mediaTypes gives each stored extension its Content-Type.
+var mediaTypes = map[string]string{
+	".jpg":  "image/jpeg",
+	".png":  "image/png",
+	".gif":  "image/gif",
+	".webp": "image/webp",
+}
+
+// Media serves an uploaded image from the site's own folder. Stored files
+// never change, so they're cached for a year.
+func (h *Handler) Media(w http.ResponseWriter, r *http.Request) {
+	h.serve(w, r, func(w http.ResponseWriter, r *http.Request, site *models.Site) {
+		name := chi.URLParam(r, "name")
+		if !media.NameRe.MatchString(name) {
+			h.notFound(w)
+			return
+		}
+		extendDeadlines(w)
+		obj, err := h.d.Media.Open(r.Context(), site.Key+"/"+name)
+		if errors.Is(err, media.ErrNotFound) {
+			h.notFound(w)
+			return
+		}
+		if err != nil {
+			log.Printf("media: opening %s/%s: %v", site.Key, name, err)
+			http.Error(w, "The image couldn't be loaded.", http.StatusBadGateway)
+			return
+		}
+		defer obj.Content.Close()
+		w.Header().Set("Content-Type", mediaTypes[path.Ext(name)])
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		http.ServeContent(w, r, name, obj.ModTime, obj.Content)
 	})
 }
 

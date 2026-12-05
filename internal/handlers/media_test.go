@@ -253,3 +253,90 @@ func TestMediaUploadStorageFailure(t *testing.T) {
 		t.Errorf("body %q", body)
 	}
 }
+
+// get sends a GET on host with extra headers.
+func (e *env) get(host, path string, hdr map[string]string) *httptest.ResponseRecorder {
+	e.t.Helper()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req.Host = host
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	e.router.ServeHTTP(rec, req)
+	return rec
+}
+
+// put stores data at key directly in the env's media store.
+func (e *env) put(key string, data []byte) {
+	e.t.Helper()
+	if err := e.media.Put(context.Background(), key, bytes.NewReader(data), int64(len(data)), "image/jpeg"); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// uploaded uploads a small JPEG to site A and returns its URL and bytes.
+func (e *env) uploaded() (string, []byte) {
+	e.t.Helper()
+	img := testJPEG(e.t, 40, 30)
+	rec := e.upload(hostA, "cat.jpg", img, e.contributor())
+	if rec.Code != http.StatusCreated {
+		e.t.Fatalf("upload: %d %s", rec.Code, rec.Body.String())
+	}
+	return decodeReply(e.t, rec).URL, img
+}
+
+func TestMediaServes(t *testing.T) {
+	e := newEnv(t)
+	url, img := e.uploaded()
+
+	rec := e.get(hostA, url, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "image/jpeg" {
+		t.Errorf("Content-Type = %q", ct)
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
+		t.Errorf("Cache-Control = %q", cc)
+	}
+	if !bytes.Equal(rec.Body.Bytes(), img) {
+		t.Error("body differs from the upload")
+	}
+
+	rec = e.get(hostA, url, map[string]string{"Range": "bytes=0-9"})
+	if rec.Code != http.StatusPartialContent || rec.Body.Len() != 10 {
+		t.Errorf("range: status %d, %d bytes; want 206 and 10", rec.Code, rec.Body.Len())
+	}
+}
+
+func TestMediaNotFound(t *testing.T) {
+	e := newEnv(t)
+	url, _ := e.uploaded()
+	e.put("b/0123456789abcdef-cat.jpg", []byte("site b's"))
+
+	for _, c := range []struct{ host, path string }{
+		{hostA, "/media/0123456789abcdef-missing.jpg"},
+		{hostA, "/media/..%2F..%2Fetc%2Fpasswd"},
+		{hostA, "/media/x.jpg"},
+		{hostA, "/media/0123456789abcdef-cat.svg"},
+		{hostA, "/media/0123456789abcdef-cat.jpg"}, // only site b has it
+		{platformHost, url},
+	} {
+		if rec := e.get(c.host, c.path, nil); rec.Code != http.StatusNotFound {
+			t.Errorf("%s%s: status %d, want 404", c.host, c.path, rec.Code)
+		}
+	}
+}
+
+func TestMediaStorageErrorIs502(t *testing.T) {
+	e := newEnv(t)
+	e.h.d.Media = brokenStore{err: errors.New("bucket on fire")}
+	rec := e.get(hostA, "/media/0123456789abcdef-cat.jpg", nil)
+	if rec.Code != http.StatusBadGateway {
+		t.Errorf("status %d, want 502", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), "bucket on fire") {
+		t.Error("the storage error reached the response")
+	}
+}

@@ -16,6 +16,7 @@ func (h *Handler) Mount(r chi.Router) {
 	r.Get("/blog", h.BlogIndex)
 	r.Get("/blog/{slug}", h.BlogPost)
 	r.Get("/static/*", h.Static)
+	r.Get("/media/{name}", h.Media)
 
 	r.Handle("/admin/assets/*", http.StripPrefix("/admin/assets/", adminui.Assets()))
 	r.Get("/admin/login", h.LoginForm)
