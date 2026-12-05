@@ -15,6 +15,7 @@ import (
 	"github.com/nod/ntx/internal/adminui"
 	"github.com/nod/ntx/internal/auth"
 	"github.com/nod/ntx/internal/authz"
+	"github.com/nod/ntx/internal/media"
 	"github.com/nod/ntx/internal/models"
 	"github.com/nod/ntx/internal/people"
 	"github.com/nod/ntx/internal/sitectx"
@@ -174,6 +175,9 @@ type Deps struct {
 	PlatformHostname string
 	RootPasswordHash string
 	Dev              bool
+	// Media holds uploaded images; MaxUploadBytes caps one upload.
+	Media          media.Store
+	MaxUploadBytes int64
 }
 
 type Handler struct {

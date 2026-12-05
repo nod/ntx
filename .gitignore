@@ -23,3 +23,6 @@ Thumbs.db
 
 # impeccable tool cache/config
 .impeccable/
+
+# uploaded images (media_path default)
+/media/

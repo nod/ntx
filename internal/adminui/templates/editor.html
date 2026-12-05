@@ -25,7 +25,13 @@
     <label for="tags">tags (comma-separated)</label>
     <input type="text" id="tags" name="tags" value="{{with .Post}}{{join .Tags ", "}}{{end}}">
     <label for="body">body (markdown)</label>
-    <textarea id="body" name="body" rows="24">{{with .Post}}{{.Body}}{{end}}</textarea>
+    <div class="row">
+      <p class="hint">Drop or paste images here. They're public as soon as they upload.</p>
+      <button type="button" data-upload-pick="body">add image</button>
+    </div>
+    <input type="file" accept="image/jpeg,image/png,image/gif,image/webp" multiple hidden data-upload-input="body">
+    <p class="error" id="upload-error" role="alert" hidden></p>
+    <textarea id="body" name="body" rows="24" data-upload="/admin/media">{{with .Post}}{{.Body}}{{end}}</textarea>
     <div class="actions">
       <button type="submit" name="action" value="save">save</button>
       {{if .CanPublish}}

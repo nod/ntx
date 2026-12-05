@@ -19,6 +19,7 @@ import (
 	"github.com/nod/ntx/internal/config"
 	"github.com/nod/ntx/internal/db"
 	"github.com/nod/ntx/internal/handlers"
+	"github.com/nod/ntx/internal/media"
 	"github.com/nod/ntx/internal/models"
 	"github.com/nod/ntx/internal/people"
 	"github.com/nod/ntx/internal/server"
@@ -187,6 +188,21 @@ encryption_key     = ""            # required: 32 random bytes, base64 (generate
 themes_path        = "./themes"    # one folder per theme: <name>/templates, <name>/static
 platform_hostname  = "localhost"   # where root signs in before any site exists
 root_password_hash = ""            # required: bcrypt hash (ntx hash-password)
+
+# Uploaded images: a folder on this server ("fs") or an S3-compatible bucket
+# ("s3": Cloudflare R2, MinIO, AWS). Each site's images go in <site key>/.
+media_store              = "fs"
+media_path               = "./media"   # fs only: the storage folder
+# media_max_upload_mb      = 20          # per upload, 1-100
+
+# s3 only:
+# media_s3_endpoint        = ""          # e.g. "https://<account>.r2.cloudflarestorage.com", "http://localhost:9000"
+# media_s3_region          = "auto"      # "auto" suits R2; MinIO accepts any
+# media_s3_bucket          = ""
+# media_s3_prefix          = ""          # optional key prefix inside the bucket, e.g. "ntx/"
+# media_s3_access_key_id   = ""
+# media_s3_secret_access_key = ""        # prefer NTX_MEDIA_S3_SECRET_ACCESS_KEY
+# media_s3_path_style      = false       # true for MinIO and most self-hosted servers
 `
 
 // app is the wired-up application shared by serve and generate.
@@ -227,8 +243,34 @@ func (a *app) sweepEvery(ctx context.Context, every time.Duration) {
 	}
 }
 
+// openMedia builds the image store from config. With s3 it checks the
+// bucket once, so a typo fails startup rather than the first upload.
+func openMedia(ctx context.Context, c config.MediaConfig) (media.Store, error) {
+	if c.Store != "s3" {
+		s, err := media.NewFS(c.Path)
+		if err != nil {
+			return nil, fmt.Errorf("media storage: %w", err)
+		}
+		return s, nil
+	}
+	s, err := media.NewS3(c.S3)
+	if err != nil {
+		return nil, fmt.Errorf("media storage: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := s.Check(ctx); err != nil {
+		return nil, fmt.Errorf("media storage: %w", err)
+	}
+	return s, nil
+}
+
 func openApp(cfgFile string) (*app, error) {
 	cfg, err := config.Load(cfgFile)
+	if err != nil {
+		return nil, err
+	}
+	store, err := openMedia(context.Background(), cfg.Media)
 	if err != nil {
 		return nil, err
 	}
@@ -278,6 +320,8 @@ func openApp(cfgFile string) (*app, error) {
 		PlatformHostname: cfg.PlatformHostname,
 		RootPasswordHash: cfg.RootPasswordHash,
 		Dev:              cfg.Dev,
+		Media:            store,
+		MaxUploadBytes:   cfg.Media.MaxUploadBytes,
 	})
 	return &app{
 		cfg: cfg, registry: reg, auth: am, handler: h,
