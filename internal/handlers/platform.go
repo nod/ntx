@@ -1,8 +1,10 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"slices"
 
@@ -176,6 +178,12 @@ func (h *Handler) PlatformDeleteSite(w http.ResponseWriter, r *http.Request) {
 	if err := h.d.Sites.Delete(site.ID); err != nil {
 		h.serverError(w, err)
 		return
+	}
+	// The key can be reused, so a new site mustn't inherit these images.
+	// The site is already gone, so a failure here is logged, not shown; the
+	// delete runs to the end even if the browser goes away.
+	if err := h.d.Media.DeletePrefix(context.WithoutCancel(r.Context()), site.Key+"/"); err != nil {
+		log.Printf("deleting images of site %q: %v", site.Key, err)
 	}
 	if err := h.d.Registry.Reload(); err != nil {
 		h.serverError(w, err)

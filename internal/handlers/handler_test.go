@@ -15,6 +15,7 @@ import (
 
 	"github.com/nod/ntx/internal/auth"
 	"github.com/nod/ntx/internal/db/dbtest"
+	"github.com/nod/ntx/internal/media"
 	"github.com/nod/ntx/internal/models"
 	"github.com/nod/ntx/internal/people"
 	"github.com/nod/ntx/internal/secretbox"
@@ -54,24 +55,26 @@ func writeTheme(t *testing.T, root, name string) {
 }
 
 type env struct {
-	t        *testing.T
-	db       *gorm.DB
-	h        *Handler
-	reg      *sitereg.Registry
-	sites    *models.SiteStore
-	posts    *models.PostStore
-	users    *models.UserStore
-	mems     *models.MembershipStore
-	ids      *models.IdentityStore
-	invites  *models.InviteStore
-	sessions *models.SessionStore
-	people   *people.Service
-	am       *auth.Manager
-	fake     *ssotest.Provider
-	themes   string
-	router   http.Handler
-	siteA    *models.Site
-	rootPass string
+	t         *testing.T
+	db        *gorm.DB
+	h         *Handler
+	reg       *sitereg.Registry
+	sites     *models.SiteStore
+	posts     *models.PostStore
+	users     *models.UserStore
+	mems      *models.MembershipStore
+	ids       *models.IdentityStore
+	invites   *models.InviteStore
+	sessions  *models.SessionStore
+	people    *people.Service
+	am        *auth.Manager
+	fake      *ssotest.Provider
+	themes    string
+	router    http.Handler
+	siteA     *models.Site
+	rootPass  string
+	media     media.Store // a filesystem store on mediaRoot
+	mediaRoot string
 }
 
 func newEnv(t *testing.T) *env {
@@ -106,6 +109,11 @@ func newEnv(t *testing.T) *env {
 	a = reg.ByHost("a.example.com")
 	mems, ids, invites, sessions := models.NewMembershipStore(d), models.NewIdentityStore(d), models.NewInviteStore(d), models.NewSessionStore(d)
 	ppl := people.New(users, ids, mems, invites)
+	mediaRoot := t.TempDir()
+	store, err := media.NewFS(mediaRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
 	rootHash, _ := auth.HashPassword("rootpass")
 	am := auth.NewManager(sessions, users, mems, rootHash, false)
 	h := New(Deps{
@@ -115,6 +123,7 @@ func newEnv(t *testing.T) *env {
 		SessionSecret: testSessionSecret, EncryptionKey: testEncKey,
 		Auth: am, Limiter: auth.NewLimiter(), ThemesPath: themesRoot,
 		PlatformHostname: platformHost, RootPasswordHash: rootHash,
+		Media: store, MaxUploadBytes: 20 << 20,
 	})
 
 	// A cut-down version of server's host resolution, so these tests drive
@@ -145,6 +154,7 @@ func newEnv(t *testing.T) *env {
 		t: t, db: d, h: h, reg: reg, sites: sites, posts: models.NewPostStore(d), users: users,
 		mems: mems, ids: ids, invites: invites, sessions: sessions, people: ppl, am: am, fake: fake,
 		themes: themesRoot, router: r, siteA: a, rootPass: "rootpass",
+		media: store, mediaRoot: mediaRoot,
 	}
 }
 

@@ -43,7 +43,7 @@ func TestSectionSlugReserved(t *testing.T) {
 }
 
 func TestReservedIncludesAuthAndInvite(t *testing.T) {
-	for _, s := range []string{"auth", "invite"} {
+	for _, s := range []string{"auth", "invite", "media"} {
 		if SectionSlug(s) == nil {
 			t.Errorf("SectionSlug(%q): expected error", s)
 		}

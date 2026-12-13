@@ -63,6 +63,7 @@ var ReservedSectionSlugs = map[string]bool{
 	"about":  true,
 	"auth":   true,
 	"invite": true,
+	"media":  true,
 }
 
 // SectionSlug rejects a section slug that is not a single plain path

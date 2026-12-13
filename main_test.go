@@ -93,12 +93,60 @@ func TestHashRootPasswordRejectsEmpty(t *testing.T) {
 	}
 }
 
+// isolate points openApp's database, themes and media folder at temp paths,
+// so no test writes ./ntx.db or ./media in the repo.
+func isolate(t *testing.T) {
+	t.Helper()
+	t.Setenv("NTX_DB_DSN", "sqlite://"+filepath.Join(t.TempDir(), "t.db"))
+	t.Setenv("NTX_THEMES_PATH", t.TempDir())
+	t.Setenv("NTX_MEDIA_PATH", filepath.Join(t.TempDir(), "media"))
+}
+
+func TestOpenAppCreatesMediaFolder(t *testing.T) {
+	cfgFile := genConfigFile(t, realBcryptHash)
+	isolate(t)
+	dir := filepath.Join(t.TempDir(), "m", "sub")
+	t.Setenv("NTX_MEDIA_PATH", dir)
+	a, err := openApp(cfgFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.close)
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		t.Errorf("media folder not created: %v", err)
+	}
+}
+
+// With s3, openApp checks the bucket at startup, so a wrong endpoint fails
+// boot instead of the first upload, and the check doesn't hang.
+func TestOpenAppChecksS3(t *testing.T) {
+	cfgFile := genConfigFile(t, realBcryptHash)
+	isolate(t)
+	t.Setenv("NTX_MEDIA_STORE", "s3")
+	t.Setenv("NTX_MEDIA_S3_ENDPOINT", "http://127.0.0.1:1")
+	t.Setenv("NTX_MEDIA_S3_BUCKET", "ntx-images") // a valid name, so the endpoint is tried
+	t.Setenv("NTX_MEDIA_S3_ACCESS_KEY_ID", "id")
+	t.Setenv("NTX_MEDIA_S3_SECRET_ACCESS_KEY", "secret")
+	start := time.Now()
+	a, err := openApp(cfgFile)
+	if err == nil {
+		a.close()
+		t.Fatal("openApp succeeded with an unreachable bucket")
+	}
+	t.Logf("openApp: %v", err)
+	if !strings.Contains(err.Error(), "media") {
+		t.Errorf("err = %v, want one mentioning media", err)
+	}
+	if d := time.Since(start); d > 15*time.Second {
+		t.Errorf("openApp took %v", d)
+	}
+}
+
 // serve's periodic sweep deletes expired sessions from the app's database
 // and keeps live ones.
 func TestAppSweepDeletesExpiredSessions(t *testing.T) {
 	cfgFile := genConfigFile(t, realBcryptHash)
-	t.Setenv("NTX_DB_DSN", "sqlite://"+filepath.Join(t.TempDir(), "t.db"))
-	t.Setenv("NTX_THEMES_PATH", t.TempDir())
+	isolate(t)
 	a, err := openApp(cfgFile)
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +179,7 @@ func TestAppSweepDeletesExpiredSessions(t *testing.T) {
 // tripping over a nil store or client (500).
 func TestOpenAppWiresSignIn(t *testing.T) {
 	cfgFile := genConfigFile(t, realBcryptHash)
-	t.Setenv("NTX_DB_DSN", "sqlite://"+filepath.Join(t.TempDir(), "t.db"))
+	isolate(t)
 	themesDir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(themesDir, "t1", "templates"), 0755); err != nil {
 		t.Fatal(err)
