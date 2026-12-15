@@ -1,18 +1,20 @@
 {{template "base.html" .}}
 
-{{define "title"}}writing — {{.SiteName}}{{end}}
+{{define "title"}}{{or .Namespace.Name "writing"}} — {{.SiteName}}{{end}}
 
 {{define "content"}}
 <section class="blog-header">
-  <h1>writing</h1>
+  <h1>{{or .Namespace.Name "writing"}}</h1>
+  {{- if .Namespace.First}}
   <p>essays, notes, and things worth putting down.</p>
+  {{- end}}
 </section>
 
 {{if .AllTags}}
 <div class="tag-filter">
-  <a href="{{$.BlogPath}}" class="tag{{if not .ActiveTag}} active{{end}}">all</a>
+  <a href="{{.ListPath}}" class="tag{{if not .ActiveTag}} active{{end}}">all</a>
   {{range .AllTags}}
-  <a href="{{$.BlogPath}}?tag={{.}}" class="tag{{if eq . $.ActiveTag}} active{{end}}">{{.}}</a>
+  <a href="{{$.Namespace.Path}}?tag={{.}}" class="tag{{if eq . $.ActiveTag}} active{{end}}">{{.}}</a>
   {{end}}
 </div>
 {{end}}
@@ -21,11 +23,11 @@
 <ul class="post-list">
   {{range .Posts}}
   <li>
-    <p class="post-title"><a href="{{$.BlogPath}}/{{.Slug}}">{{.Title}}</a></p>
+    <p class="post-title"><a href="{{$.Namespace.Path}}/{{.Slug}}">{{.Title}}</a></p>
     <div class="post-meta">
       <time>{{.CreatedAt.Format "2 Jan 2006"}}</time>
       {{if .Tags}}
-        {{range .Tags}}<a href="{{$.BlogPath}}?tag={{.}}" class="tag">{{.}}</a>{{end}}
+        {{range .Tags}}<a href="{{$.Namespace.Path}}?tag={{.}}" class="tag">{{.}}</a>{{end}}
       {{end}}
     </div>
   </li>

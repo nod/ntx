@@ -12,8 +12,12 @@
     <nav>
       <a href="{{or $.BasePath "/"}}" class="site-name">{{.SiteName}}</a>
       <ul>
-        <li><a href="{{$.BlogPath}}">writing</a></li>
+        {{- range .Namespaces}}
+        <li><a href="{{.Path}}">{{or .Name "writing"}}</a></li>
+        {{- end}}
+        {{- if eq (len .Namespaces) 1}}
         <li><a href="{{$.BasePath}}/projects">projects</a></li>
+        {{- end}}
         <li><a href="{{$.BasePath}}/about">about</a></li>
       </ul>
     </nav>

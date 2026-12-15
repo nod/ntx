@@ -1,7 +1,10 @@
 package handlers
 
 import (
+	"html"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -280,5 +283,121 @@ func TestNamespaceTemplates(t *testing.T) {
 	e.writeTemplate("namespaces/blog/landing.html", page(`the blog landing`))
 	e.check([]request{
 		{"/work/all", 200, "own landing landing"}, {"/talks", 200, "landing landing"}, {"/blog", 200, "the blog landing"},
+	})
+}
+
+// Every link on every public page of a shipped theme works, with posts in
+// several namespaces.
+func TestShippedThemesWithNamespaces(t *testing.T) {
+	for _, theme := range []string{"default", "blog", "nerdtx"} {
+		t.Run(theme, func(t *testing.T) {
+			atPaths(t, func(t *testing.T, e *env, base string) {
+				e.useShippedTheme(theme)
+				work, talks := e.addNS("Work", "/projects"), e.addNS("Talks", "/talks")
+				e.publishIn(0, "about")
+				e.publishIn(0, "essay", "words")
+				e.publishIn(work, "ntx", "code")
+				e.setLanding(work, e.publishIn(work, "making", "only-landing").ID)
+				e.publishIn(talks, "talk", "stage")
+
+				start := base
+				if base == "" {
+					start = "/"
+				}
+				pages := map[string]string{start: e.do(http.MethodGet, hostA, start, nil, nil).Body.String()}
+				for queue := []string{start}; len(queue) > 0; queue = queue[1:] {
+					for _, m := range rootRelative.FindAllStringSubmatch(pages[queue[0]], -1) {
+						link := html.UnescapeString(m[1] + m[2])
+						if _, ok := pages[link]; ok {
+							continue
+						}
+						rec := e.do(http.MethodGet, hostA, link, nil, nil)
+						if rec.Code != http.StatusOK && link != base+"/about" {
+							t.Errorf("%s links to %s: %d", queue[0], link, rec.Code)
+						}
+						pages[link] = rec.Body.String()
+						queue = append(queue, link)
+					}
+				}
+				for link, want := range map[string][]string{
+					"/projects":          {"body of making", "/projects/ntx", "/projects?tag=code", "/projects/_all"},
+					"/projects/_all":     {"<h1>Work</h1>", "/projects/ntx", "/projects?tag=code"},
+					"/projects?tag=code": {"T-ntx", "/projects/_all"},
+					"/projects/ntx":      {"body of ntx", `href="/projects">`, "/projects?tag=code"},
+					"/talks":             {"<h1>Talks</h1>", "/talks/talk", "/talks?tag=stage"},
+					"/talks/talk":        {"body of talk", `href="/talks">`},
+					blogAt(base):         {"T-essay", blogAt(base) + "?tag=words"},
+				} {
+					page, ok := pages[link]
+					if !ok {
+						t.Errorf("nothing links to %s", link)
+					}
+					for _, s := range want {
+						if !strings.Contains(page, s) {
+							t.Errorf("no %q on %s: %s", s, link, page)
+						}
+					}
+					// The menu is the same everywhere.
+					for _, item := range []string{`<li><a href="/projects">Work</a></li>`, `<li><a href="/talks">Talks</a></li>`} {
+						if !strings.Contains(page, item) {
+							t.Errorf("no %s on %s", item, link)
+						}
+					}
+				}
+				if page := pages["/talks"]; strings.Contains(page, "T-ntx") || strings.Contains(page, "essays, notes") {
+					t.Errorf("/talks shows what belongs elsewhere: %s", page)
+				}
+			})
+		})
+	}
+}
+
+func TestGenerateNamespaces(t *testing.T) {
+	atPaths(t, func(t *testing.T, e *env, base string) {
+		e.nsTheme()
+		work, talks := e.addNS("Work", "/work/all"), e.addNS("Talks", "/talks")
+		e.publishIn(0, "essay", "words")
+		e.publishIn(work, "ntx", "code")
+		e.setLanding(work, e.publishIn(work, "making").ID)
+		e.publishIn(talks, "talk")
+		if err := e.posts.ForSite(e.siteA.ID).Create(&models.Post{Slug: "draft", Title: "D", Body: ".", NamespaceID: talks}); err != nil {
+			t.Fatal(err)
+		}
+		out := t.TempDir()
+		if err := e.h.Generate(out); err != nil {
+			t.Fatal(err)
+		}
+		// Each file is the page ntx serves there.
+		want := map[string]bool{}
+		urls := []string{blogAt(base), blogAt(base) + "/essay", "/work/all", "/work/all/_all", "/work/all/ntx", "/talks", "/talks/talk"}
+		if base == "" {
+			urls = append(urls, "/")
+		}
+		for _, url := range urls {
+			file := strings.TrimPrefix(url+"/index.html", "/")
+			if url == "/" {
+				file = "index.html"
+			}
+			want[file] = true
+			got, err := os.ReadFile(filepath.Join(out, "a", filepath.FromSlash(file)))
+			if err != nil {
+				t.Error(err)
+				continue
+			}
+			if rec := e.do(http.MethodGet, hostA, url, nil, nil); rec.Code != 200 || rec.Body.String() != string(got) {
+				t.Errorf("%s = %q, but %s serves %d %q", file, got, url, rec.Code, rec.Body.String())
+			}
+		}
+		err := filepath.WalkDir(filepath.Join(out, "a"), func(p string, d os.DirEntry, err error) error {
+			if err == nil && d.Name() == "index.html" {
+				if rel, _ := filepath.Rel(filepath.Join(out, "a"), p); !want[filepath.ToSlash(rel)] {
+					t.Errorf("unexpected %s", rel)
+				}
+			}
+			return err
+		})
+		if err != nil {
+			t.Error(err)
+		}
 	})
 }

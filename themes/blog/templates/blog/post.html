@@ -9,7 +9,7 @@
     <div class="post-meta">
       <time>{{.Post.CreatedAt.Format "2 January 2006"}}</time>
       {{if .Post.Tags}}
-        {{range .Post.Tags}}<a href="{{$.BlogPath}}?tag={{.}}" class="tag">{{.}}</a>{{end}}
+        {{range .Post.Tags}}<a href="{{$.Namespace.Path}}?tag={{.}}" class="tag">{{.}}</a>{{end}}
       {{end}}
     </div>
   </header>
@@ -17,7 +17,7 @@
     {{.Rendered}}
   </div>
   <footer class="post-back">
-    <a href="{{$.BlogPath}}">&larr; all writing</a>
+    <a href="{{$.Namespace.Path}}">&larr; all {{or .Namespace.Name "writing"}}</a>
   </footer>
 </article>
 {{end}}
