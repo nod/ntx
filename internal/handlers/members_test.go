@@ -107,6 +107,48 @@ func TestMembersChangeRoleTakesEffect(t *testing.T) {
 	}
 }
 
+// The controls on the page itself: each row shows that member's role and
+// rights, and its forms post to that member.
+func TestMembersPageControls(t *testing.T) {
+	e := newEnv(t)
+	c := e.siteAdminCookie()
+	admin := e.member("other-admin@x.io", models.RoleAdmin, false)
+	writer := e.member("writer@x.io", models.RoleContributor, true)
+
+	page := e.do(http.MethodGet, hostA, "/admin/members", nil, c).Body.String()
+	row := func(email string) string {
+		t.Helper()
+		_, rest, ok := strings.Cut(page, "<td>"+email)
+		if !ok {
+			t.Fatalf("%s is not on the members page:\n%s", email, page)
+		}
+		r, _, _ := strings.Cut(rest, "</tr>")
+		return r
+	}
+	for _, tc := range []struct {
+		user       *models.User
+		email      string
+		role       string
+		canPublish bool
+	}{
+		{admin, "other-admin@x.io", models.RoleAdmin, false},
+		{writer, "writer@x.io", models.RoleContributor, true},
+	} {
+		r := row(tc.email)
+		if !strings.Contains(r, `<option value="`+tc.role+`" selected>`) {
+			t.Errorf("%s: role %s is not selected:\n%s", tc.email, tc.role, r)
+		}
+		if got := strings.Contains(r, `name="can_publish" checked`); got != tc.canPublish {
+			t.Errorf("%s: can publish shown as %v, want %v", tc.email, got, tc.canPublish)
+		}
+		for _, action := range []string{"/admin/members/" + itoa(tc.user.ID), "/admin/members/" + itoa(tc.user.ID) + "/remove"} {
+			if !strings.Contains(r, `action="`+action+`"`) {
+				t.Errorf("%s: no form posts to %s:\n%s", tc.email, action, r)
+			}
+		}
+	}
+}
+
 func TestSiteAdminCannotTouchPlatformAdmin(t *testing.T) {
 	e := newEnv(t)
 	c := e.siteAdminCookie()
