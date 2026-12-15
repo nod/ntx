@@ -54,7 +54,9 @@ A route follows the rules of a site's path: `/seg[/seg…]`, no segment `admin`.
 
 It runs when a namespace is added, changed or deleted, when sections are saved, and when the site's path or about slug changes. A post write makes the last check for its own slug. Every message names both sides.
 
-All of these lock the site's row (`FOR UPDATE`) first, and a post write holds a key-share lock on it, so two changes can't each miss the other.
+All of these lock the site's row (`FOR UPDATE`), and a post write holds a key-share lock on it, so two changes can't each miss the other. A namespace write that changes several posts locks their authors before the site: deleting a person writes to all of that person's posts, and the two could otherwise deadlock.
+
+No part of a route or a site's path can be `index.html`: `ntx generate` would need it to be both a file and a folder.
 
 A route may be under another one, and the site's path may be under a route. The longest match wins, so `/a/b/admin` is the admin of a site at `/a/b` even with a namespace at `/a`.
 
