@@ -7,11 +7,11 @@
   <h1>{{.SiteName}}</h1>
   <p class="lead">{{if .SiteDescription}}{{.SiteDescription}}{{else}}writing about software, systems, and things worth understanding.{{end}}</p>
   <div class="home-actions">
-    <a href="/blog" class="btn btn-primary">read the writing</a>
-    <a href="/projects" class="btn">projects</a>
+    <a href="{{$.BlogPath}}" class="btn btn-primary">read the writing</a>
+    <a href="{{$.BasePath}}/projects" class="btn">projects</a>
   </div>
 </section>
 
 <hr class="home-divider">
-<p class="home-stream-label">writing lives at <a href="/blog">/blog</a> &mdash; projects at <a href="/projects">/projects</a></p>
+<p class="home-stream-label">writing lives at <a href="{{$.BlogPath}}">{{$.BlogPath}}</a> &mdash; projects at <a href="{{$.BasePath}}/projects">{{$.BasePath}}/projects</a></p>
 {{end}}

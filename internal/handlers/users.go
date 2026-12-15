@@ -124,7 +124,7 @@ func (h *Handler) userResult(w http.ResponseWriter, r *http.Request, u *models.U
 	case err != nil:
 		h.serverError(w, err)
 	default:
-		http.Redirect(w, r, "/admin/platform/users/"+strconv.FormatInt(u.ID, 10), http.StatusSeeOther)
+		h.redirect(w, r, "/admin/platform/users/"+strconv.FormatInt(u.ID, 10))
 	}
 }
 
@@ -213,5 +213,5 @@ func (h *Handler) PlatformDeleteUser(w http.ResponseWriter, r *http.Request) {
 		h.userResult(w, r, u, err)
 		return
 	}
-	http.Redirect(w, r, "/admin/platform/users", http.StatusSeeOther)
+	h.redirect(w, r, "/admin/platform/users")
 }

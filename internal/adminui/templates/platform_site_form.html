@@ -3,10 +3,10 @@
 <section>
   <div class="row">
     <h1>{{if .IsNew}}new site{{else}}edit site{{end}}</h1>
-    <a href="/admin/platform/sites" class="button">back</a>
+    <a href="{{$.BasePath}}/admin/platform/sites" class="button">back</a>
   </div>
   {{$f := .Form}}
-  <form method="POST" action="{{if .IsNew}}/admin/platform/sites{{else}}/admin/platform/sites/{{with $f}}{{.Key}}{{end}}{{end}}" class="stack">
+  <form method="POST" action="{{$.BasePath}}{{if .IsNew}}/admin/platform/sites{{else}}/admin/platform/sites/{{with $f}}{{.Key}}{{end}}{{end}}" class="stack">
     <label for="key">key</label>
     {{if .IsNew}}
     <input type="text" id="key" name="key" value="{{with $f}}{{.Key}}{{end}}" required>
@@ -16,7 +16,10 @@
     {{end}}
     <label for="hostname">hostname</label>
     <input type="text" id="hostname" name="hostname" value="{{with $f}}{{.Hostname}}{{end}}" required>
-    {{if not .IsNew}}<p class="hint warn">Changing the hostname signs everyone out of this site; the provider callback URL and outstanding invite links must be updated.</p>{{end}}
+    <label for="path">path</label>
+    <input type="text" id="path" name="path" value="{{with $f}}{{.Path}}{{end}}" placeholder="/posts" autocomplete="off">
+    <p class="hint">Leave empty to serve the site at the root of its hostname. With <code>/posts</code>, everything is under <code>/posts</code>: the post list there, and each post at <code>/posts/&lt;slug&gt;</code>.</p>
+    {{if not .IsNew}}<p class="hint warn">Changing the hostname or path signs everyone out of this site; the provider callback URL and outstanding invite links must be updated.</p>{{end}}
     <label for="name">name</label>
     <input type="text" id="name" name="name" value="{{with $f}}{{.Name}}{{end}}">
     <label for="description">description</label>
@@ -50,7 +53,7 @@
     {{end}}
     <div class="actions">
       <button type="submit" class="primary">{{if .IsNew}}create site{{else}}save{{end}}</button>
-      {{if not .IsNew}}{{with $f}}<a href="/admin/platform/sites/{{.Key}}/delete" class="button danger">delete site…</a>{{end}}{{end}}
+      {{if not .IsNew}}{{with $f}}<a href="{{$.BasePath}}/admin/platform/sites/{{.Key}}/delete" class="button danger">delete site…</a>{{end}}{{end}}
     </div>
   </form>
 </section>

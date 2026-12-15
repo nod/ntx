@@ -27,7 +27,7 @@ func landing(r *http.Request) string {
 
 func (h *Handler) LoginForm(w http.ResponseWriter, r *http.Request) {
 	if auth.ActorFrom(r) != nil {
-		http.Redirect(w, r, landing(r), http.StatusSeeOther)
+		h.redirect(w, r, landing(r))
 		return
 	}
 	h.admin(w, r, "login", nil)
@@ -55,23 +55,20 @@ func (h *Handler) LoginPost(w http.ResponseWriter, r *http.Request) {
 		h.serverError(w, err)
 		return
 	}
-	var siteID *int64
-	if site := sitectx.From(r); site != nil {
-		siteID = &site.ID
-	}
-	if err := h.d.Auth.Login(w, root, siteID); err != nil {
+	r = h.withFreshSite(r)
+	if err := h.d.Auth.Login(w, root, sitectx.From(r)); err != nil {
 		h.serverError(w, err)
 		return
 	}
-	http.Redirect(w, r, landing(r), http.StatusSeeOther)
+	h.redirect(w, r, landing(r))
 }
 
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
-	if err := h.d.Auth.Logout(w, r); err != nil {
+	if err := h.d.Auth.Logout(w, r, sitectx.From(r)); err != nil {
 		h.serverError(w, err)
 		return
 	}
-	http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
+	h.redirect(w, r, "/admin/login")
 }
 
 // postRow is one line of the posts list.
@@ -214,7 +211,7 @@ func (h *Handler) CreatePost(w http.ResponseWriter, r *http.Request) {
 			h.editor(w, r, site, post, err.Error())
 			return
 		}
-		http.Redirect(w, r, "/admin/posts", http.StatusSeeOther)
+		h.redirect(w, r, "/admin/posts")
 	})
 }
 
@@ -261,7 +258,7 @@ func (h *Handler) UpdatePost(w http.ResponseWriter, r *http.Request) {
 				h.serverError(w, err)
 				return
 			}
-			http.Redirect(w, r, "/admin/posts", http.StatusSeeOther)
+			h.redirect(w, r, "/admin/posts")
 			return
 		}
 
@@ -318,7 +315,7 @@ func (h *Handler) UpdatePost(w http.ResponseWriter, r *http.Request) {
 			h.editor(w, r, site, updated, err.Error())
 			return
 		}
-		http.Redirect(w, r, "/admin/posts", http.StatusSeeOther)
+		h.redirect(w, r, "/admin/posts")
 	})
 }
 
@@ -354,7 +351,7 @@ func (h *Handler) savePending(w http.ResponseWriter, r *http.Request, ps *models
 		h.serverError(w, err)
 		return
 	}
-	http.Redirect(w, r, "/admin/posts", http.StatusSeeOther)
+	h.redirect(w, r, "/admin/posts")
 }
 
 // postFromParam loads the {id} post from site, writing a 404 or 500 and

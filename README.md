@@ -114,6 +114,11 @@ a 404. Each site has its own posts, tags, sections and sign-ins: a session on
 one site is not accepted on another. Behind a reverse proxy, forward the
 original host (`proxy_set_header Host $host;`) or nothing will resolve.
 
+A site can also be just one part of a domain. Give it a path such as `/posts`, and
+`https://example.com/posts` is ntx while another web server answers the rest of
+`example.com`. See
+[Serving a site under a path](docs/usage.md#serving-a-site-under-a-path).
+
 ## Themes
 
 A site's public pages come from a theme: a folder under `themes_path` with

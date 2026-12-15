@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/nod/ntx/internal/validate"
 )
@@ -17,6 +18,7 @@ type Site struct {
 	ID               int64
 	Key              string // immutable after creation; names the generate output dir
 	Hostname         string // lowercase; the Host routing key
+	Path             string // "/posts" when served under a path, "" at the root
 	Name             string
 	Description      string
 	AboutSlug        string
@@ -60,6 +62,7 @@ type dbSite struct {
 	ID               uint `gorm:"primarykey"`
 	Key              string
 	Hostname         string
+	Path             string
 	Name             string
 	Description      string
 	AboutSlug        string
@@ -138,7 +141,7 @@ func (s *SiteStore) List() ([]Site, error) {
 	sites := make([]Site, len(rows))
 	for i, r := range rows {
 		sites[i] = Site{
-			ID: int64(r.ID), Key: r.Key, Hostname: r.Hostname, Name: r.Name,
+			ID: int64(r.ID), Key: r.Key, Hostname: r.Hostname, Path: r.Path, Name: r.Name,
 			Description: r.Description, AboutSlug: r.AboutSlug, Theme: r.Theme,
 			ProviderType: r.ProviderType, ProviderClientID: r.ProviderClientID, ProviderDomain: r.ProviderDomain,
 			ProviderSecretSet: len(r.ProviderClientSecretEnc) > 0,
@@ -148,12 +151,24 @@ func (s *SiteStore) List() ([]Site, error) {
 	return sites, nil
 }
 
+// NormalizePath tidies a site path as someone typed it: no spaces around
+// it, a slash in front, none at the end, and "" for the root. The result
+// still has to pass validate.Path.
+func NormalizePath(s string) string {
+	s = strings.TrimRight(strings.TrimSpace(s), "/")
+	if s != "" && !strings.HasPrefix(s, "/") {
+		s = "/" + s
+	}
+	return s
+}
+
 // normalize lowercases the hostname, fills defaults, and validates the
 // fields every site write shares. excludeID is the site being updated (0
 // on create), so a site doesn't conflict with itself; d is the database or
 // transaction to check against.
 func normalizeSite(d *gorm.DB, site *Site, platformHostname string, excludeID int64) error {
 	site.Hostname = strings.ToLower(strings.TrimSpace(site.Hostname))
+	site.Path = NormalizePath(site.Path)
 	site.Name = strings.TrimSpace(site.Name)
 	if site.Name == "" {
 		site.Name = site.Key
@@ -169,6 +184,9 @@ func normalizeSite(d *gorm.DB, site *Site, platformHostname string, excludeID in
 	if err := validate.Hostname(site.Hostname); err != nil {
 		return invalid("%s", err)
 	}
+	if err := validate.Path(site.Path); err != nil {
+		return invalid("%s", err)
+	}
 	if site.Hostname == strings.ToLower(platformHostname) {
 		return invalid("hostname %q is the platform hostname and can't be used by a site", site.Hostname)
 	}
@@ -182,7 +200,30 @@ func normalizeSite(d *gorm.DB, site *Site, platformHostname string, excludeID in
 	if n > 0 {
 		return invalid("hostname %q is already used by another site", site.Hostname)
 	}
-	return nil
+	return refuseHiddenPosts(d, site, excludeID)
+}
+
+// refuseHiddenPosts refuses settings under which ntx's own pages would hide
+// posts the site (siteID, 0 for a new one) already has: see
+// validate.ReservedPostSlugs. Drafts count too, since they'd be hidden once
+// published.
+func refuseHiddenPosts(d *gorm.DB, site *Site, siteID int64) error {
+	if site.Path == "" {
+		return nil
+	}
+	var slugs []string
+	if err := d.Model(&dbPost{}).
+		Where("site_id = ? AND slug IN ?", siteID, validate.ReservedPostSlugs(site.AboutSlug)).
+		Order("slug").Pluck("slug", &slugs).Error; err != nil {
+		return err
+	}
+	if len(slugs) == 0 {
+		return nil
+	}
+	for i, slug := range slugs {
+		slugs[i] = fmt.Sprintf("%q", slug)
+	}
+	return invalid("ntx's own pages under %s would hide the posts with these slugs; change them first: %s", site.Path, strings.Join(slugs, ", "))
 }
 
 // Create validates and inserts site, setting its ID.
@@ -204,7 +245,7 @@ func (s *SiteStore) Create(site *Site, platformHostname string) error {
 			return err
 		}
 		r = dbSite{
-			Key: site.Key, Hostname: site.Hostname, Name: site.Name, Description: site.Description,
+			Key: site.Key, Hostname: site.Hostname, Path: site.Path, Name: site.Name, Description: site.Description,
 			AboutSlug: site.AboutSlug, Theme: site.Theme,
 		}
 		return tx.Create(&r).Error
@@ -218,20 +259,29 @@ func (s *SiteStore) Create(site *Site, platformHostname string) error {
 }
 
 // Update saves the editable fields of the site with site.ID. The key is
-// immutable and site.Key is ignored. Changing the hostname deletes the
-// site's sessions: cookies are bound to the old host anyway.
+// immutable and site.Key is ignored. Changing the hostname or the path
+// deletes the site's sessions: cookies are bound to the old host and path
+// anyway, except that one from the root would still be sent to every other
+// app on the hostname.
 func (s *SiteStore) Update(site *Site, platformHostname string) error {
 	return updateSite(s.db, site, platformHostname)
 }
 
-// SaveSettings saves a site's editable fields (as Update) and replaces its
-// sections (as SetSections) in one transaction: if either is refused,
-// neither changes.
+// SaveSettings saves the fields a site's own settings page edits (name,
+// description, about slug) and replaces its sections (as SetSections) in
+// one transaction: if either is refused, neither changes. Where the site is
+// served and its theme stay as stored, whatever site says: a platform admin
+// may have changed them since it was read.
 func (s *SiteStore) SaveSettings(site *Site, secs []Section, platformHostname string) error {
 	if err := validateSections(secs); err != nil {
 		return err
 	}
 	return s.db.Transaction(func(tx *gorm.DB) error {
+		cur, err := lockSite(tx, site.ID)
+		if err != nil {
+			return err
+		}
+		site.Hostname, site.Path, site.Theme = cur.Hostname, cur.Path, cur.Theme
 		if err := updateSite(tx, site, platformHostname); err != nil {
 			return err
 		}
@@ -239,23 +289,32 @@ func (s *SiteStore) SaveSettings(site *Site, secs []Section, platformHostname st
 	})
 }
 
-func updateSite(d *gorm.DB, site *Site, platformHostname string) error {
+// lockSite reads a site's row and locks it until tx ends.
+func lockSite(tx *gorm.DB, id int64) (*dbSite, error) {
 	var cur dbSite
-	if err := d.First(&cur, site.ID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return invalid("site %d does not exist", site.ID)
-		}
-		return err
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&cur, id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, invalid("site %d does not exist", id)
 	}
-	site.Key = cur.Key
-	// Read before Updates: GORM writes the new values back into cur.
-	oldHostname := cur.Hostname
+	return &cur, err
+}
+
+func updateSite(d *gorm.DB, site *Site, platformHostname string) error {
 	return retryOnDuplicate(d, func(tx *gorm.DB) error {
+		// Locked before normalizeSite looks at the site's posts: a post
+		// being written (PostStore.checkSlug) is waited for and seen, and
+		// one that comes later waits and sees the new path.
+		cur, err := lockSite(tx, site.ID)
+		if err != nil {
+			return err
+		}
+		site.Key = cur.Key
 		if err := normalizeSite(tx, site, platformHostname, site.ID); err != nil {
 			return err
 		}
 		if err := tx.Model(&dbSite{ID: cur.ID}).Updates(map[string]any{
 			"hostname":    site.Hostname,
+			"path":        site.Path,
 			"name":        site.Name,
 			"description": site.Description,
 			"about_slug":  site.AboutSlug,
@@ -264,7 +323,7 @@ func updateSite(d *gorm.DB, site *Site, platformHostname string) error {
 		}).Error; err != nil {
 			return err
 		}
-		if site.Hostname != oldHostname {
+		if site.Hostname != cur.Hostname || site.Path != cur.Path {
 			return tx.Exec("DELETE FROM sessions WHERE site_id = ?", site.ID).Error
 		}
 		return nil

@@ -65,9 +65,23 @@ func NewManager(sessions *models.SessionStore, users *models.UserStore, membersh
 	return &Manager{sessions: sessions, users: users, memberships: memberships, rootDigest: RootDigest(rootPasswordHash), secure: secure}
 }
 
-// Login starts a session for user on the current host -- siteID is the
+// cookiePath limits the session cookie to the path site is served under:
+// another app may answer on the rest of the hostname. site is nil on the
+// platform host.
+func cookiePath(site *models.Site) string {
+	if site == nil || site.Path == "" {
+		return "/"
+	}
+	return site.Path
+}
+
+// Login starts a session for user on the current host -- site is the
 // resolved site, or nil on the platform host -- and sets the cookie.
-func (m *Manager) Login(w http.ResponseWriter, user *models.User, siteID *int64) error {
+func (m *Manager) Login(w http.ResponseWriter, user *models.User, site *models.Site) error {
+	var siteID *int64
+	if site != nil {
+		siteID = &site.ID
+	}
 	digest := ""
 	if user.IsRoot {
 		digest = m.rootDigest
@@ -79,7 +93,7 @@ func (m *Manager) Login(w http.ResponseWriter, user *models.User, siteID *int64)
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieName,
 		Value:    token,
-		Path:     "/",
+		Path:     cookiePath(site),
 		HttpOnly: true,
 		MaxAge:   int(sessionTTL.Seconds()),
 		SameSite: http.SameSiteStrictMode,
@@ -88,8 +102,9 @@ func (m *Manager) Login(w http.ResponseWriter, user *models.User, siteID *int64)
 	return nil
 }
 
-// Logout deletes the request's session and clears the cookie.
-func (m *Manager) Logout(w http.ResponseWriter, r *http.Request) error {
+// Logout deletes the request's session and clears the cookie. site is as
+// for Login.
+func (m *Manager) Logout(w http.ResponseWriter, r *http.Request, site *models.Site) error {
 	if c, err := r.Cookie(cookieName); err == nil {
 		if err := m.sessions.Delete(c.Value); err != nil {
 			return err
@@ -98,7 +113,7 @@ func (m *Manager) Logout(w http.ResponseWriter, r *http.Request) error {
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieName,
 		Value:    "",
-		Path:     "/",
+		Path:     cookiePath(site),
 		HttpOnly: true,
 		MaxAge:   -1,
 		Expires:  time.Unix(0, 0),

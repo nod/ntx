@@ -10,9 +10,9 @@
 
 {{if .AllTags}}
 <div class="tag-filter">
-  <a href="/blog" class="tag{{if not .ActiveTag}} active{{end}}">all</a>
+  <a href="{{$.BlogPath}}" class="tag{{if not .ActiveTag}} active{{end}}">all</a>
   {{range .AllTags}}
-  <a href="/blog?tag={{.}}" class="tag{{if eq . $.ActiveTag}} active{{end}}">{{.}}</a>
+  <a href="{{$.BlogPath}}?tag={{.}}" class="tag{{if eq . $.ActiveTag}} active{{end}}">{{.}}</a>
   {{end}}
 </div>
 {{end}}
@@ -21,11 +21,11 @@
 <ul class="post-list">
   {{range .Posts}}
   <li>
-    <p class="post-title"><a href="/blog/{{.Slug}}">{{.Title}}</a></p>
+    <p class="post-title"><a href="{{$.BlogPath}}/{{.Slug}}">{{.Title}}</a></p>
     <div class="post-meta">
       <time>{{.CreatedAt.Format "2 Jan 2006"}}</time>
       {{if .Tags}}
-        {{range .Tags}}<a href="/blog?tag={{.}}" class="tag">{{.}}</a>{{end}}
+        {{range .Tags}}<a href="{{$.BlogPath}}?tag={{.}}" class="tag">{{.}}</a>{{end}}
       {{end}}
     </div>
   </li>

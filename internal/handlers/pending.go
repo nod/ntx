@@ -133,7 +133,7 @@ func (h *Handler) PublishChanges(w http.ResponseWriter, r *http.Request) {
 		err := h.posts(site).PublishPending(post.ID, seen, overwrite)
 		switch {
 		case err == nil:
-			http.Redirect(w, r, "/admin/posts", http.StatusSeeOther)
+			h.redirect(w, r, "/admin/posts")
 		case errors.Is(err, models.ErrStale):
 			notice := ""
 			if !overwrite.IsZero() {
@@ -161,7 +161,7 @@ func (h *Handler) DiscardChanges(w http.ResponseWriter, r *http.Request) {
 		err := h.posts(site).DiscardPending(post.ID, seen)
 		switch {
 		case err == nil:
-			http.Redirect(w, r, "/admin/posts", http.StatusSeeOther)
+			h.redirect(w, r, "/admin/posts")
 		case errors.Is(err, models.ErrRevisionChanged):
 			h.reviewConflict(w, r, site, post)
 		default:

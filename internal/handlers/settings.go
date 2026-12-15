@@ -72,6 +72,6 @@ func (h *Handler) SettingsPost(w http.ResponseWriter, r *http.Request) {
 			h.serverError(w, err)
 			return
 		}
-		http.Redirect(w, r, "/admin/settings", http.StatusSeeOther)
+		h.redirect(w, r, "/admin/settings")
 	})
 }

@@ -9,8 +9,8 @@
       <h1>{{.SiteName}}</h1>
       <p>{{if .SiteDescription}}{{.SiteDescription}}{{else}}welcome.{{end}}</p>
       <div class="hero-links">
-        <a href="/blog" class="btn btn-cream">blog</a>
-        <a href="/projects" class="btn btn-outline-cream">projects</a>
+        <a href="{{$.BlogPath}}" class="btn btn-cream">blog</a>
+        <a href="{{$.BasePath}}/projects" class="btn btn-outline-cream">projects</a>
       </div>
     </div>
   </div>

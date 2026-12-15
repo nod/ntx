@@ -34,7 +34,7 @@ func (e *env) postMultipart(host string, build func(*multipart.Writer), c *http.
 	if err := mw.Close(); err != nil {
 		e.t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/admin/media", &body)
+	req := httptest.NewRequest(http.MethodPost, e.base(host)+"/admin/media", &body)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	req.Host = host
 	if c != nil {

@@ -3,10 +3,10 @@
 <section class="narrow">
   <h1>sign in</h1>
   {{with .ProviderName}}
-  <p><a href="/auth/start" class="button primary">Sign in with {{.}}</a></p>
+  <p><a href="{{$.BasePath}}/auth/start" class="button primary">Sign in with {{.}}</a></p>
   <p class="muted">Root signs in below.</p>
   {{end}}
-  <form method="POST" action="/admin/login" class="stack">
+  <form method="POST" action="{{$.BasePath}}/admin/login" class="stack">
     <label for="username">username</label>
     <input type="text" id="username" name="username" value="root" autocomplete="username" required>
     <label for="password">password</label>

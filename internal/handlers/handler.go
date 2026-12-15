@@ -223,8 +223,13 @@ func (h *Handler) templates(site *models.Site) (*TemplateCache, error) {
 	return tc, nil
 }
 
+// siteData is what every theme template gets. Links in a theme start with
+// BasePath ("" at the root), or BlogPath for posts, so that the theme works
+// wherever the site is served.
 func siteData(site *models.Site) map[string]interface{} {
 	return map[string]interface{}{
+		"BasePath":        site.Path,
+		"BlogPath":        blogPath(site),
 		"SiteName":        site.Name,
 		"SiteURL":         site.Hostname,
 		"SiteDescription": site.Description,
@@ -279,6 +284,7 @@ func (h *Handler) adminStatus(w http.ResponseWriter, r *http.Request, status int
 	actor := auth.ActorFrom(r)
 	data["Actor"] = actor
 	data["Site"] = site
+	data["BasePath"] = basePath(r)
 	data["IsSiteAdmin"] = site != nil && authz.SiteAdmin(actor)
 	if site != nil {
 		data["ProviderName"] = providerName(site.ProviderType)
@@ -292,9 +298,19 @@ func (h *Handler) adminStatus(w http.ResponseWriter, r *http.Request, status int
 }
 
 // message renders a plain admin page with a title, a sentence and an
-// optional link.
+// optional link to another of ntx's pages (linkHref, without the site's
+// path).
 func (h *Handler) message(w http.ResponseWriter, r *http.Request, status int, title, msg, linkHref, linkText string) {
+	if linkHref != "" {
+		linkHref = basePath(r) + linkHref
+	}
 	h.adminStatus(w, r, status, "message", map[string]any{"Title": title, "Message": msg, "LinkHref": linkHref, "LinkText": linkText})
+}
+
+// redirect sends the browser to another of ntx's pages after a request;
+// to ("/admin/posts") is without the site's path.
+func (h *Handler) redirect(w http.ResponseWriter, r *http.Request, to string) {
+	http.Redirect(w, r, basePath(r)+to, http.StatusSeeOther)
 }
 
 func providerName(providerType string) string {
@@ -326,7 +342,7 @@ func (h *Handler) RequireSiteAdmin(next http.Handler) http.Handler {
 		case sitectx.From(r) == nil:
 			h.notFound(w)
 		case a == nil:
-			http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
+			h.redirect(w, r, "/admin/login")
 		case !authz.SiteAdmin(a):
 			http.Error(w, "Forbidden", http.StatusForbidden)
 		default:
@@ -345,7 +361,7 @@ func (h *Handler) RequireMember(next http.Handler) http.Handler {
 		case sitectx.From(r) == nil:
 			h.notFound(w)
 		case a == nil:
-			http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
+			h.redirect(w, r, "/admin/login")
 		case !authz.SiteMember(a):
 			http.Error(w, "Forbidden", http.StatusForbidden)
 		default:
@@ -360,7 +376,7 @@ func (h *Handler) RequirePlatform(next http.Handler) http.Handler {
 		a := auth.ActorFrom(r)
 		switch {
 		case a == nil:
-			http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
+			h.redirect(w, r, "/admin/login")
 		case !a.IsPlatform():
 			http.Error(w, "Forbidden", http.StatusForbidden)
 		default:
