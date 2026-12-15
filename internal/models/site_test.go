@@ -248,7 +248,7 @@ func TestSaveSettingsAllOrNothing(t *testing.T) {
 	}
 
 	badFields := *a
-	badFields.Name, badFields.Hostname = "Changed", testPlatformHost
+	badFields.Name, badFields.AboutSlug = "Changed", "Not A Slug"
 	if err := s.SaveSettings(&badFields, []Section{{Slug: "writing"}}, testPlatformHost); !isValidation(err) {
 		t.Fatalf("bad fields: expected *ValidationError, got %v", err)
 	}

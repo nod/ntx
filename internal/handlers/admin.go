@@ -55,6 +55,7 @@ func (h *Handler) LoginPost(w http.ResponseWriter, r *http.Request) {
 		h.serverError(w, err)
 		return
 	}
+	r = h.withFreshSite(r)
 	if err := h.d.Auth.Login(w, root, sitectx.From(r)); err != nil {
 		h.serverError(w, err)
 		return

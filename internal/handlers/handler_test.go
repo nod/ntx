@@ -198,8 +198,10 @@ func (e *env) base(host string) string {
 // setPath serves site A under path.
 func (e *env) setPath(path string) {
 	e.t.Helper()
-	e.siteA.Path = path
-	if err := e.sites.Update(e.siteA, platformHost); err != nil {
+	// A copy: a request in progress holds the registry's site.
+	moved := *e.siteA
+	moved.Path = path
+	if err := e.sites.Update(&moved, platformHost); err != nil {
 		e.t.Fatal(err)
 	}
 	if err := e.reg.Reload(); err != nil {

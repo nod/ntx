@@ -31,6 +31,11 @@ func (h *Handler) Mount(r chi.Router) {
 			http.NotFound(w, r)
 			return
 		}
+		// The rest of the hostname is another server's. Browsers ask it for
+		// /favicon.ico, and by default the Referer would be the full URL of
+		// an invite or a sign-in. Not "no-referrer": that also blanks the
+		// Origin header the cross-origin check may need.
+		w.Header().Set("Referrer-Policy", "strict-origin")
 		underPath.ServeHTTP(w, r)
 	}))
 }

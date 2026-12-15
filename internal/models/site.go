@@ -267,14 +267,21 @@ func (s *SiteStore) Update(site *Site, platformHostname string) error {
 	return updateSite(s.db, site, platformHostname)
 }
 
-// SaveSettings saves a site's editable fields (as Update) and replaces its
-// sections (as SetSections) in one transaction: if either is refused,
-// neither changes.
+// SaveSettings saves the fields a site's own settings page edits (name,
+// description, about slug) and replaces its sections (as SetSections) in
+// one transaction: if either is refused, neither changes. Where the site is
+// served and its theme stay as stored, whatever site says: a platform admin
+// may have changed them since it was read.
 func (s *SiteStore) SaveSettings(site *Site, secs []Section, platformHostname string) error {
 	if err := validateSections(secs); err != nil {
 		return err
 	}
 	return s.db.Transaction(func(tx *gorm.DB) error {
+		cur, err := lockSite(tx, site.ID)
+		if err != nil {
+			return err
+		}
+		site.Hostname, site.Path, site.Theme = cur.Hostname, cur.Path, cur.Theme
 		if err := updateSite(tx, site, platformHostname); err != nil {
 			return err
 		}
@@ -282,16 +289,23 @@ func (s *SiteStore) SaveSettings(site *Site, secs []Section, platformHostname st
 	})
 }
 
+// lockSite reads a site's row and locks it until tx ends.
+func lockSite(tx *gorm.DB, id int64) (*dbSite, error) {
+	var cur dbSite
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&cur, id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, invalid("site %d does not exist", id)
+	}
+	return &cur, err
+}
+
 func updateSite(d *gorm.DB, site *Site, platformHostname string) error {
 	return retryOnDuplicate(d, func(tx *gorm.DB) error {
 		// Locked before normalizeSite looks at the site's posts: a post
 		// being written (PostStore.checkSlug) is waited for and seen, and
 		// one that comes later waits and sees the new path.
-		var cur dbSite
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&cur, site.ID).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return invalid("site %d does not exist", site.ID)
-			}
+		cur, err := lockSite(tx, site.ID)
+		if err != nil {
 			return err
 		}
 		site.Key = cur.Key

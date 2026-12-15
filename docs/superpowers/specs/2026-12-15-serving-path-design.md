@@ -23,9 +23,9 @@ Today an ntx site owns its whole hostname. This design lets ntx be one part of a
 
 ## The setting
 
-`sites.path`, `TEXT NOT NULL DEFAULT ''`, added by a new migration (`101_site_path.sql`) so existing databases upgrade in place. `models.Site.Path` holds `""` or a path such as `/posts`: a leading slash, no trailing slash, and one or more segments that each pass `validate.Segment`. What someone types is tidied first (spaces and trailing slashes dropped, a missing leading slash added, so `posts/` becomes `/posts` and `/` becomes empty), then checked.
+`sites.path`, `TEXT NOT NULL DEFAULT ''`, added by a new migration (`101_site_path.sql`) so existing databases upgrade in place. `models.Site.Path` holds `""` or a path such as `/posts`: a leading slash, no trailing slash, and one or more segments that each pass `validate.Segment` and aren't `admin` (after a move from `/a/admin` to `/a`, browsers would send the old site's dead session cookie first on every admin page). What someone types is tidied first (spaces and trailing slashes dropped, a missing leading slash added, so `posts/` becomes `/posts` and `/` becomes empty), then checked.
 
-Only the platform site form edits it. The site's own settings page leaves it alone, like the hostname.
+Only the platform site form edits it. The site's own settings page leaves it alone, like the hostname, even when a save was already on its way as the path changed.
 
 **Changing the path signs everyone out of the site**, as changing the hostname does. Cookies are limited to the path, so a session from the old path either wouldn't be sent any more or, coming from the root, would still be sent to every other app on the hostname.
 
@@ -61,7 +61,8 @@ The two checks can't miss each other: a site update locks the site row (`FOR UPD
 
 - **Admin:** every admin page gets `.BasePath` (`""` or `/posts`), and every link, form action, asset and upload URL in the templates starts with it. Handlers redirect through one helper that adds it. `admin.js` has no URLs of its own; it uses the template's `data-upload`.
 - **External URLs:** the callback and invite URLs include the path.
-- **Cookies:** `ntx_session` gets `Path=/posts`, and `ntx_oauth` gets `Path=/posts/auth`. At the root they stay `/` and `/auth`.
+- **Cookies:** `ntx_session` gets `Path=/posts`, and `ntx_oauth` gets `Path=/posts/auth`. At the root they stay `/` and `/auth`. A sign-in that was under way when the path changed gets a cookie for the new path.
+- **Referer:** responses under a path have `Referrer-Policy: strict-origin`. Browsers ask the hostname's root for `/favicon.ico`, so the other server would otherwise see invite tokens and provider codes in the Referer.
 - **Request log:** `/invite/<token>` is redacted wherever it appears in a path, and the query is dropped for any path ending in `/auth/callback` or `/auth/start`. The log deliberately doesn't look up the site's path: an invite link from before a path change is a 404, but its token still works at the new URL.
 
 ## Images in posts

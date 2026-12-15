@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -56,17 +57,23 @@ func Segment(s string) error {
 // Path validates the path a site is served under: "" for the root, or
 // segments like a section slug's, each after a slash, with no slash at the
 // end. It is matched against request paths as is and becomes a folder in
-// `ntx generate` output.
+// `ntx generate` output. No segment can be "admin": after a move from
+// /a/admin to /a, browsers would send the dead session cookie of /a/admin
+// ahead of the new one to every admin page.
 func Path(p string) error {
 	if p == "" {
 		return nil
 	}
 	rest, ok := strings.CutPrefix(p, "/")
-	for _, seg := range strings.Split(rest, "/") {
+	segs := strings.Split(rest, "/")
+	for _, seg := range segs {
 		ok = ok && segmentRe.MatchString(seg)
 	}
 	if !ok {
-		return fmt.Errorf("path %q must look like \"/posts\": letters, digits, '.', '-' or '_' after each slash", p)
+		return fmt.Errorf("path %q must look like \"/posts\": after each slash, a letter or digit, then letters, digits, '.', '-' or '_'", p)
+	}
+	if slices.Contains(segs, "admin") {
+		return fmt.Errorf("path %q can't contain \"admin\": that's where ntx's own admin pages are", p)
 	}
 	return nil
 }

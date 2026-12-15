@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/nod/ntx/internal/models"
+	"github.com/nod/ntx/internal/sitectx"
 	"github.com/nod/ntx/internal/validate"
 )
 
@@ -399,6 +400,67 @@ func TestSignInUnderPath(t *testing.T) {
 		rec = e.do(http.MethodPost, hostA, base+"/admin/logout", url.Values{}, sess)
 		if c := cookieNamed(rec, "ntx_session"); c == nil || c.MaxAge >= 0 || c.Path != want {
 			t.Errorf("sign-out must clear the cookie at its path: %+v", c)
+		}
+	})
+}
+
+// A path set while someone is signing in: their session must not go into a
+// cookie for the whole hostname, and they land on the new path.
+func TestSignInWhilePathIsSet(t *testing.T) {
+	check := func(t *testing.T, e *env, rec *httptest.ResponseRecorder, landing string) {
+		t.Helper()
+		c := cookieNamed(rec, "ntx_session")
+		if c == nil || c.Path != "/posts" {
+			t.Fatalf("ntx_session = %+v, want Path /posts (%d %s)", c, rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(landing, "/posts/admin/posts") {
+			t.Errorf("landing page: %q, want /posts/admin/posts", landing)
+		}
+		if rec := e.do(http.MethodGet, hostA, "/posts/admin/posts", nil, c); rec.Code != http.StatusOK {
+			t.Errorf("the new session: %d, want 200", rec.Code)
+		}
+	}
+	t.Run("provider", func(t *testing.T) {
+		e := newEnv(t)
+		e.member("m@x.io", models.RoleAdmin, false)
+		flow, back := e.startSSO(hostA, verified("s1", "m@x.io"), "")
+		e.h.d.IssuerFor = func(string, string) string { // called before the code is exchanged
+			e.setPath("/posts")
+			return e.fake.URL
+		}
+		rec := e.doWith(http.MethodGet, hostA, back.RequestURI(), nil, flow)
+		check(t, e, rec, rec.Body.String())
+	})
+	t.Run("root password", func(t *testing.T) {
+		e := newEnv(t)
+		before := e.siteA
+		e.setPath("/posts")
+		form := url.Values{"username": {"root"}, "password": {e.rootPass}}
+		req := httptest.NewRequest(http.MethodPost, "/admin/login", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		e.h.LoginPost(rec, sitectx.With(req, before))
+		check(t, e, rec, rec.Header().Get("Location"))
+	})
+}
+
+// Browsers ask the hostname's root for /favicon.ico, which is another
+// server's: the Referer must not give it invite tokens or provider codes.
+func TestReferrerStaysUnderPath(t *testing.T) {
+	atPaths(t, func(t *testing.T, e *env, base string) {
+		_, token, err := e.invites.Create(e.siteA.ID, "i@x.io", models.RoleAdmin, false, 0, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := ""
+		if base != "" {
+			want = "strict-origin"
+		}
+		for _, p := range []string{"/invite/" + token, "/invite/gone", "/invite/" + token + "/", "/auth/callback?code=c&state=s"} {
+			rec := e.do(http.MethodGet, hostA, base+p, nil, nil)
+			if got := rec.Header().Get("Referrer-Policy"); got != want {
+				t.Errorf("%s: Referrer-Policy = %q, want %q", p, got, want)
+			}
 		}
 	})
 }

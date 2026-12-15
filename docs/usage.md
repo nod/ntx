@@ -235,8 +235,9 @@ path `/posts` on `example.com`:
 | `https://example.com/posts/admin/login` | sign-in; the whole admin is under `/posts/admin` |
 
 Anything outside the path that still reaches ntx is a 404. A path can have more
-than one segment (`/notes/daily`), each of letters, digits, `.`, `-` and `_`. The
-site has no home page of its own: the theme's `home.html` isn't used.
+than one segment (`/notes/daily`), each of letters, digits, `.`, `-` and `_`,
+starting with a letter or digit. No segment can be `admin`. The site has no home
+page of its own: the theme's `home.html` isn't used.
 
 Root or a platform admin sets the path under **sites**. The proxy must pass the
 full path through, without stripping it; see

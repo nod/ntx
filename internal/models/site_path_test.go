@@ -264,3 +264,34 @@ func TestPostWriteWaitsForSettingPath(t *testing.T) {
 		})
 	}
 }
+
+// The settings page doesn't edit where a site is served or its theme. A
+// save that started before they were changed must not put them back.
+func TestSaveSettingsKeepsPlatformFields(t *testing.T) {
+	f, _, u := pathFixture(t, "")
+	before := *f.a
+	moved := *f.a
+	moved.Hostname, moved.Path, moved.Theme = "moved.example.com", "/posts", "other"
+	if err := f.sites.Update(&moved, testPlatformHost); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.sess.Create(u.ID, &f.a.ID, "", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	before.Name = "Renamed"
+	if err := f.sites.SaveSettings(&before, nil, testPlatformHost); err != nil {
+		t.Fatal(err)
+	}
+	all, err := f.sites.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range all {
+		if s.ID == f.a.ID && (s.Name != "Renamed" || s.Hostname != "moved.example.com" || s.Path != "/posts" || s.Theme != "other") {
+			t.Errorf("after the settings save: name %q at %s%s, theme %q", s.Name, s.Hostname, s.Path, s.Theme)
+		}
+	}
+	if n := countRows(t, f.db, "sessions"); n != 1 {
+		t.Errorf("%d sessions after the settings save, want 1: it signed people out", n)
+	}
+}

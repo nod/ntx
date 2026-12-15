@@ -18,9 +18,10 @@ import (
 
 func withSite(r *http.Request, site *models.Site) *http.Request { return sitectx.With(r, site) }
 
-// withFreshSite returns r with its site read again from the registry, after
-// a change that may have moved the site the request came in on: links and
-// redirects then use the path it has now.
+// withFreshSite returns r with its site read again from the registry, when
+// the site may have moved since the request came in (this request moved it,
+// or it took a while): links, redirects and cookies then use the path it
+// has now.
 func (h *Handler) withFreshSite(r *http.Request) *http.Request {
 	if cur := sitectx.From(r); cur != nil {
 		if site := h.d.Registry.ByID(cur.ID); site != nil {

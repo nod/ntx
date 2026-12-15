@@ -15,6 +15,7 @@ import (
 	"github.com/nod/ntx/internal/models"
 	"github.com/nod/ntx/internal/people"
 	"github.com/nod/ntx/internal/secretbox"
+	"github.com/nod/ntx/internal/sitectx"
 	"github.com/nod/ntx/internal/sso"
 )
 
@@ -201,7 +202,10 @@ func (h *Handler) AuthCallback(w http.ResponseWriter, r *http.Request) {
 			h.serverError(w, err)
 			return
 		}
-		if err := h.d.Auth.Login(w, user, site); err != nil {
+		// The provider can take seconds, and a session made for the path
+		// the site had then would be in a cookie for the wrong path.
+		r = h.withFreshSite(r)
+		if err := h.d.Auth.Login(w, user, sitectx.From(r)); err != nil {
 			h.serverError(w, err)
 			return
 		}
