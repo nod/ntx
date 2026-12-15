@@ -470,3 +470,32 @@ func TestOtherFormsNameTheNamespace(t *testing.T) {
 		t.Errorf("site form: %d %s", rec.Code, text(rec))
 	}
 }
+
+// A post can arrive while the page that asked nothing is open.
+func TestDeleteNamespaceAsksAboutNewPosts(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(hostA)
+	work := e.addNS("Work", "/work")
+	del := "/admin/namespaces/" + itoa(work) + "/delete"
+	form := url.Values{}
+	for _, m := range regexp.MustCompile(`name="([^"]*)" value="([^"]*)"`).FindAllStringSubmatch(e.do(http.MethodGet, hostA, del, nil, c).Body.String(), -1) {
+		form.Set(m[1], m[2])
+	}
+	p := e.publishIn(work, "late")
+	wantPage(t, e.do(http.MethodPost, hostA, del, form, c), 200, "<select", "1 post ", "pick another namespace")
+	if got := e.post(p.ID); got.NamespaceID != work {
+		t.Errorf("the post went to %d without asking", got.NamespaceID)
+	}
+}
+
+// Two namespaces can share a label after the path changes; the admin tells
+// them apart.
+func TestSameLabelsAreToldApart(t *testing.T) {
+	e := newEnv(t)
+	work := e.addNS("Essays", "/writing")
+	e.setPath("/essays")
+	c := e.login(hostA)
+	if got, want := choices(e.do(http.MethodGet, hostA, "/essays/admin/posts/new", nil, c)), "0 Essays (/essays)*, "+itoa(work)+" Essays (/writing)"; got != want {
+		t.Errorf("dropdown: %q, want %q", got, want)
+	}
+}

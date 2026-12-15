@@ -346,21 +346,41 @@ func TestAllSlugIsFree(t *testing.T) {
 	}
 }
 
-// Deleting a site takes its namespaces and their landing pages with it, in
-// whatever order the database gets to them.
+// Deleting a site takes its namespaces, their landing pages and pending
+// moves with it, whichever table the database empties first. On Postgres
+// that depends on the order its foreign keys were made in, which a dump and
+// restore changes.
 func TestDeleteSiteWithNamespaces(t *testing.T) {
-	f := newNamespaces(t)
-	for _, ns := range []int64{0, f.projects, f.talks} {
-		f.setLanding(t, f.post(t, ns, "landing-"+string(rune('a'+ns))).ID)
-	}
-	if err := f.sites.Delete(f.a.ID); err != nil {
-		t.Fatal(err)
-	}
-	for _, table := range []string{"namespaces", "posts"} {
-		var n int64
-		if err := f.db.Table(table).Where("site_id = ?", f.a.ID).Count(&n).Error; err != nil || n != 0 {
-			t.Errorf("%d rows left in %s (%v)", n, table, err)
-		}
+	for name, remake := range map[string]string{"as migrated": "", "namespaces first": "posts", "posts first": "namespaces"} {
+		t.Run(name, func(t *testing.T) {
+			f := newNamespaces(t)
+			if remake != "" {
+				if f.db.Name() != "postgres" {
+					t.Skip("the order is fixed on SQLite")
+				}
+				for _, q := range []string{" DROP CONSTRAINT " + remake + "_site_id_fkey", " ADD CONSTRAINT " + remake + "_site_id_fkey FOREIGN KEY (site_id) REFERENCES sites(id) ON DELETE CASCADE"} {
+					if err := f.db.Exec("ALTER TABLE " + remake + q).Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			for _, ns := range []int64{0, f.projects, f.talks} {
+				f.setLanding(t, f.post(t, ns, "landing-"+string(rune('a'+ns))).ID)
+			}
+			p := f.post(t, 0, "moving")
+			if _, err := f.ps.SavePending(f.w.ID, &Post{ID: p.ID, Title: "T", Body: ".", NamespaceID: f.projects}, p.ContentUpdatedAt); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.sites.Delete(f.a.ID); err != nil {
+				t.Fatal(err)
+			}
+			for _, table := range []string{"namespaces", "posts"} {
+				var n int64
+				if err := f.db.Table(table).Where("site_id = ?", f.a.ID).Count(&n).Error; err != nil || n != 0 {
+					t.Errorf("%d rows left in %s (%v)", n, table, err)
+				}
+			}
+		})
 	}
 }
 
@@ -373,5 +393,27 @@ func TestNamespaceWithPostsStays(t *testing.T) {
 	}
 	if err := f.db.Exec("DELETE FROM namespaces WHERE id = ?", f.talks).Error; err != nil {
 		t.Errorf("an empty one: %v", err)
+	}
+}
+
+// A release from before namespaces can unpublish a landing page without
+// knowing it is one. It isn't one any more then, and publishing it doesn't
+// make it one again.
+func TestLandingUnpublishedByAnOlderRelease(t *testing.T) {
+	f := newNamespaces(t)
+	p := f.post(t, f.projects, "making")
+	f.setLanding(t, p.ID)
+	if err := f.db.Exec("UPDATE posts SET published = FALSE WHERE id = ?", p.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if all, err := f.ps.LandingPosts(); err != nil || len(all) != 0 {
+		t.Errorf("LandingPosts = %v, %v; want none", all, err)
+	}
+	p.Published = true
+	if err := f.ps.Update(p); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.ps.LandingPost(f.projects); err != nil || got != nil {
+		t.Errorf("LandingPost after publishing again = %+v, %v; want none", got, err)
 	}
 }

@@ -238,7 +238,7 @@ Posts can also be at routes next to the path, such as `/projects`: see
 [Namespaces](#namespaces). Anything else outside the path that still reaches ntx
 is a 404. A path can have more
 than one segment (`/notes/daily`), each of letters, digits, `.`, `-` and `_`,
-starting with a letter or digit. No segment can be `admin`. The site has no home
+starting with a letter or digit. No segment can be `admin` or `index.html`. The site has no home
 page of its own: the theme's `home.html` isn't used.
 
 Root or a platform admin sets the path under **sites**. The proxy must pass the
@@ -369,7 +369,9 @@ same way, and whichever is missing comes from `blog/`. The folder is named after
 route, so rename it if you change the route.
 
 A landing page uses `landing.html`. A theme without one shows it like any other post,
-with `post.html`.
+with `post.html`, and then nothing on it leads to the namespace's other posts: give
+your theme a `landing.html` with the list, or at least a link to `.ListPath`. The
+shipped themes have one to copy.
 
 ### Replacing the logo
 

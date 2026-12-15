@@ -26,7 +26,7 @@
     <select id="landing" name="landing">
       {{range .Landings}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
     </select>
-    <p class="hint">What <code>{{.OldRoute}}</code> shows: the list of posts, or one published post of this namespace.</p>
+    <p class="hint">What <code>{{.OldRoute}}</code> shows: the list of posts, or one published post of this namespace. The list is then at <code>{{.OldRoute}}/_all</code>.</p>
     {{end}}
     <div class="actions">
       <button type="submit" class="primary">{{if .IsNew}}add{{else}}save{{end}}</button>

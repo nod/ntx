@@ -177,7 +177,7 @@ func (s *PostStore) LandingPost(ns int64) (*Post, error) {
 // LandingPosts is every landing page of the site, by namespace.
 func (s *PostStore) LandingPosts() (map[int64]Post, error) {
 	var records []dbPost
-	if err := s.db.Where("site_id = ? AND is_landing = ?", s.siteID, true).Find(&records).Error; err != nil {
+	if err := s.db.Where("site_id = ? AND is_landing = ? AND published = ?", s.siteID, true, true).Find(&records).Error; err != nil {
 		return nil, err
 	}
 	m := make(map[int64]Post, len(records))
@@ -349,7 +349,9 @@ func (s *PostStore) writePost(p *Post, tags []dbTag, fields map[string]any, draf
 		}
 		fields["slug"], fields["title"], fields["body"] = p.Slug, p.Title, p.Body
 		fields["namespace_id"] = nsRef(p.NamespaceID)
-		if published, ok := fields["published"].(bool); moved || ok && !published {
+		// Publishing clears it too: an unpublished post still has it if a
+		// release from before namespaces unpublished it.
+		if published, ok := fields["published"].(bool); moved || ok && !(published && cur.Published) {
 			fields["is_landing"] = false
 		}
 		if moved || cur.Title != p.Title || cur.Body != p.Body || !sameTags(curTags, tags) {
@@ -544,8 +546,10 @@ func (s *PostStore) checkPlace(tx *gorm.DB, ns int64, slug string) error {
 }
 
 // slugTaken turns a unique-constraint failure writing a post row into a
-// form error: (site_id, slug) is the only unique key there, and the index
-// is the only check, so two requests can't both take a slug.
+// form error. (site_id, slug) is the only unique key such a write can break:
+// posts_one_landing is the other one, and post writes only ever clear
+// is_landing. The index is the only check, so two requests can't both take
+// a slug.
 func (s *PostStore) slugTaken(err error, slug string) error {
 	if isDuplicate(s.db, err) {
 		return invalid("another post on this site already uses the slug %q", slug)

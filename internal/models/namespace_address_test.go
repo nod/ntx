@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gorm.io/gorm/clause"
 )
 
 // step is one change to site A that a test makes through the stores.
@@ -397,4 +399,89 @@ func TestNamespaceRaces(t *testing.T) {
 			t.Errorf("making an unpublished post the landing page = %v, want a ValidationError", err)
 		}
 	})
+}
+
+// A path can give the unnamed first namespace the label another one has.
+// That one can still be saved, under the name it already had.
+func TestSameLabelAfterPathChange(t *testing.T) {
+	f := newPeople(t)
+	run(t, f, addNS("Essays", "/writing"), addNS("Talks", "/talks"), sitePath("/essays"))
+	id := siteNow(t, f.sites, f.a.ID).Namespaces[1].ID
+	if err := f.sites.UpdateNamespace(f.a.ID, Namespace{ID: id, Name: "Essays", Route: "/texts"}, 0); err != nil {
+		t.Errorf("saving it under its own name: %v", err)
+	}
+	for _, n := range []Namespace{{ID: nsNamed(f, "Talks"), Name: "essays", Route: "/talks"}, {Name: "talks"}} {
+		if err := f.sites.UpdateNamespace(f.a.ID, n, 0); !isValidation(err) {
+			t.Errorf("taking the name %q: %v, want a ValidationError", n.Name, err)
+		}
+	}
+}
+
+// Deleting doesn't need to say where posts go while there are none. If one
+// arrives first, it does.
+func TestDeleteEmptyNamespace(t *testing.T) {
+	const nowhere = -1
+	f := newNamespaces(t)
+	if err := f.sites.DeleteNamespace(f.a.ID, f.talks, nowhere); err != nil {
+		t.Errorf("an empty one: %v", err)
+	}
+	p := f.post(t, f.projects, "late")
+	if err := f.sites.DeleteNamespace(f.a.ID, f.projects, nowhere); !isValidation(err) {
+		t.Errorf("with a post: %v, want a ValidationError", err)
+	}
+	moved := *mustGet(t, f.ps, p.ID)
+	moved.NamespaceID = 0
+	if err := f.ps.UpdateContent(&moved); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ps.SavePending(f.w.ID, &Post{ID: p.ID, Title: "T", Body: ".", NamespaceID: f.projects}, moved.ContentUpdatedAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.sites.DeleteNamespace(f.a.ID, f.projects, nowhere); !isValidation(err) {
+		t.Errorf("with a pending move into it: %v, want a ValidationError", err)
+	}
+}
+
+// Settings are checked as they will be, not as they were: a save that
+// removes what's in the way goes through. (A release from before namespaces
+// could have saved it.)
+func TestSettingsCanRemoveAClash(t *testing.T) {
+	f := newPeople(t)
+	run(t, f, section("projects"))
+	if err := f.db.Create(&dbNamespace{SiteID: f.a.ID, Name: "Projects", Route: "/projects"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := section("projects")(f); !isValidation(err) {
+		t.Errorf("keeping the section: %v, want a ValidationError", err)
+	}
+	if err := section("work")(f); err != nil {
+		t.Errorf("removing it: %v", err)
+	}
+}
+
+// Deleting a person changes all their posts, in any order. A namespace
+// write that changes several posts waits for that before it locks anything
+// (person, site, post), or the two could each hold a post the other needs.
+func TestNamespaceWritesWaitForAuthors(t *testing.T) {
+	for name, write := range map[string]func(f *nsFixture, p *Post) error{
+		"landing page": func(f *nsFixture, p *Post) error {
+			return f.sites.UpdateNamespace(f.a.ID, Namespace{ID: f.projects, Name: "Projects", Route: "/projects"}, p.ID)
+		},
+		"delete": func(f *nsFixture, p *Post) error { return f.sites.DeleteNamespace(f.a.ID, f.projects, f.talks) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newNamespaces(t)
+			f.setLanding(t, f.post(t, f.projects, "old").ID)
+			p := f.post(t, f.projects, "new")
+			tx := begin(t, f.db)
+			// As far as a delete gets before it reaches the posts.
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&dbUser{}, f.w.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			err := whileOpen(t, tx, false, func() error { return write(f, p) })
+			if err != nil {
+				t.Error(err)
+			}
+		})
+	}
 }

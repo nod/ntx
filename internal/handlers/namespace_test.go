@@ -401,3 +401,24 @@ func TestGenerateNamespaces(t *testing.T) {
 		}
 	})
 }
+
+// The shipped home pages use the first namespace's name, once it has one.
+func TestShippedHomeNamesTheFirst(t *testing.T) {
+	for _, theme := range []string{"default", "blog", "nerdtx"} {
+		e := newEnv(t)
+		e.useShippedTheme(theme)
+		if err := e.sites.UpdateNamespace(e.siteA.ID, models.Namespace{Name: "Essays"}, 0); err != nil {
+			t.Fatal(err)
+		}
+		e.reload()
+		page := e.do(http.MethodGet, hostA, "/", nil, nil).Body.String()
+		for _, old := range []string{">blog<", ">writing<", "read the writing", "writing lives"} {
+			if strings.Contains(page, old) {
+				t.Errorf("%s: the home page still says %q", theme, old)
+			}
+		}
+		if strings.Count(page, "Essays") < 2 {
+			t.Errorf("%s: want the name in the menu and on the page: %s", theme, page)
+		}
+	}
+}

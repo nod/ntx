@@ -10,8 +10,6 @@
     <select id="move_to" name="move_to" required>
       {{range $.Targets}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
     </select>
-    {{else}}
-    <input type="hidden" name="move_to" value="0">
     {{end}}
     <div class="actions">
       <button type="submit" class="danger">delete namespace</button>

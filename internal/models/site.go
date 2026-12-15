@@ -251,7 +251,12 @@ func (s *SiteStore) Create(site *Site, platformHostname string) error {
 // anyway, except that one from the root would still be sent to every other
 // app on the hostname.
 func (s *SiteStore) Update(site *Site, platformHostname string) error {
-	return updateSite(s.db, site, platformHostname)
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := updateSite(tx, site, platformHostname); err != nil {
+			return err
+		}
+		return checkSite(tx, site.ID)
+	})
 }
 
 // SaveSettings saves the fields a site's own settings page edits (name,
@@ -275,17 +280,23 @@ func (s *SiteStore) SaveSettings(site *Site, secs []Section, platformHostname st
 		if err := replaceSections(tx, site.ID, secs); err != nil {
 			return err
 		}
-		return checkSite(tx, cur)
+		return checkSite(tx, site.ID)
 	})
 }
 
-// checkSite is checkAddresses with the namespaces as they are stored.
-func checkSite(tx *gorm.DB, site *dbSite) error {
-	namespaces, err := loadNamespaces(tx, site)
+// checkSite is checkAddresses on the site as tx has left it. It comes after
+// the writes, so that only what's about to be committed counts. The caller
+// holds the site's row lock.
+func checkSite(tx *gorm.DB, id int64) error {
+	var site dbSite
+	if err := tx.First(&site, id).Error; err != nil {
+		return err
+	}
+	namespaces, err := loadNamespaces(tx, &site)
 	if err != nil {
 		return err
 	}
-	return checkAddresses(tx, site, namespaces)
+	return checkAddresses(tx, &site, namespaces)
 }
 
 // lockSite reads a site's row and locks it until tx ends.
@@ -298,9 +309,11 @@ func lockSite(tx *gorm.DB, id int64) (*dbSite, error) {
 	return &cur, err
 }
 
+// updateSite writes site's fields. The caller runs checkSite before it
+// commits.
 func updateSite(d *gorm.DB, site *Site, platformHostname string) error {
 	return retryOnDuplicate(d, func(tx *gorm.DB) error {
-		// Locked before checkAddresses looks at the site's posts: a post
+		// Locked before checkSite looks at the site's posts: a post
 		// being written (PostStore.checkPlace) is waited for and seen, and
 		// one that comes later waits and sees the new path.
 		cur, err := lockSite(tx, site.ID)
@@ -309,11 +322,6 @@ func updateSite(d *gorm.DB, site *Site, platformHostname string) error {
 		}
 		site.Key = cur.Key
 		if err := normalizeSite(tx, site, platformHostname, site.ID); err != nil {
-			return err
-		}
-		after := *cur
-		after.Path, after.AboutSlug = site.Path, site.AboutSlug
-		if err := checkSite(tx, &after); err != nil {
 			return err
 		}
 		if err := tx.Model(&dbSite{ID: cur.ID}).Updates(map[string]any{
@@ -353,14 +361,13 @@ func (s *SiteStore) SetSections(siteID int64, secs []Section) error {
 		return err
 	}
 	return s.db.Transaction(func(tx *gorm.DB) error {
-		site, err := lockSite(tx, siteID)
-		if err != nil {
+		if _, err := lockSite(tx, siteID); err != nil {
 			return err
 		}
 		if err := replaceSections(tx, siteID, secs); err != nil {
 			return err
 		}
-		return checkSite(tx, site)
+		return checkSite(tx, siteID)
 	})
 }
 

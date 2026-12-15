@@ -39,7 +39,7 @@ Migration `102_namespaces.sql`:
 | `sites.posts_name` | the first namespace's name, `''` by default |
 | `posts.namespace_id` | null: the first. No `ON DELETE`: a namespace's posts are moved before it's deleted, and one that still has posts can't be |
 | `posts.is_landing` | this post is its namespace's landing page; a partial unique index allows one per namespace |
-| `post_revisions.namespace_id` | where a contributor's pending edit puts the post; also without `ON DELETE` |
+| `post_revisions.namespace_id` | where a contributor's pending edit puts the post |
 
 The landing page is a mark on the post rather than a setting of the namespace. Unpublishing, moving or deleting the post clears it in the same write, with no second row to update or lock.
 

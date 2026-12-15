@@ -59,7 +59,8 @@ func Segment(s string) error {
 // end. It is matched against request paths as is and becomes a folder in
 // `ntx generate` output. No segment can be "admin": after a move from
 // /a/admin to /a, browsers would send the dead session cookie of /a/admin
-// ahead of the new one to every admin page.
+// ahead of the new one to every admin page. Nor can one be "index.html",
+// which would have to be a file and a folder in that output.
 func Path(p string) error {
 	if p == "" {
 		return nil
@@ -87,6 +88,9 @@ func urlPath(what, p, example string) error {
 	}
 	if slices.Contains(segs, "admin") {
 		return fmt.Errorf("%s %q can't contain \"admin\": that's where ntx's own admin pages are", what, p)
+	}
+	if slices.Contains(segs, "index.html") {
+		return fmt.Errorf("%s %q can't contain \"index.html\": ntx generate writes files with that name", what, p)
 	}
 	return nil
 }

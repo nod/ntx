@@ -21,7 +21,9 @@ ALTER TABLE posts ADD COLUMN namespace_id BIGINT REFERENCES namespaces(id);
 ALTER TABLE posts ADD COLUMN is_landing BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE UNIQUE INDEX posts_one_landing ON posts(site_id, COALESCE(namespace_id, 0)) WHERE is_landing;
 
-ALTER TABLE post_revisions ADD COLUMN namespace_id BIGINT REFERENCES namespaces(id);
+-- SET NULL here, so that deleting a site works in whatever order it reaches
+-- its tables: Postgres gets to these rows last, through the posts.
+ALTER TABLE post_revisions ADD COLUMN namespace_id BIGINT REFERENCES namespaces(id) ON DELETE SET NULL;
 
 -- +goose Down
 ALTER TABLE post_revisions DROP COLUMN namespace_id;

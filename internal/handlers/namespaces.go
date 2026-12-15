@@ -6,18 +6,26 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/nod/ntx/internal/models"
 )
 
-// namespaceLabel is what admin pages call the site's namespace with this ID.
+// namespaceLabel is what admin pages call the site's namespace with this ID,
+// with its route if another has the same label.
 func namespaceLabel(site *models.Site, id int64) string {
-	if ns := site.Namespace(id); ns != nil {
-		return ns.Label()
+	ns := site.Namespace(id)
+	if ns == nil {
+		return "unknown"
 	}
-	return "unknown"
+	for _, other := range site.Namespaces {
+		if other.ID != id && strings.EqualFold(other.Label(), ns.Label()) {
+			return ns.Label() + " (" + ns.Route + ")"
+		}
+	}
+	return ns.Label()
 }
 
 // choice is one line of a dropdown. Value is "" for a line that can't be
@@ -38,7 +46,7 @@ func namespaceChoices(site *models.Site, selected int64) []choice {
 		out = append(out, choice{Label: "pick a namespace", Selected: true})
 	}
 	for _, ns := range site.Namespaces {
-		out = append(out, choice{strconv.FormatInt(ns.ID, 10), ns.Label(), ns.ID == selected})
+		out = append(out, choice{strconv.FormatInt(ns.ID, 10), namespaceLabel(site, ns.ID), ns.ID == selected})
 	}
 	return out
 }
@@ -222,7 +230,8 @@ func (h *Handler) deletable(w http.ResponseWriter, r *http.Request, site *models
 }
 
 // namespaceDelete shows the page that asks where ns's posts should go, if
-// anything is or would be there.
+// anything is or would be there. If not, its form names no namespace, and
+// deleting is refused should a post have arrived since.
 func (h *Handler) namespaceDelete(w http.ResponseWriter, r *http.Request, site *models.Site, ns *models.Namespace, moveTo int64, errMsg string) {
 	ps := h.posts(site)
 	counts, err := ps.NamespaceCounts()
@@ -238,7 +247,7 @@ func (h *Handler) namespaceDelete(w http.ResponseWriter, r *http.Request, site *
 	var targets []choice
 	for _, other := range site.Namespaces {
 		if other.ID != ns.ID {
-			targets = append(targets, choice{strconv.FormatInt(other.ID, 10), other.Label(), other.ID == moveTo})
+			targets = append(targets, choice{strconv.FormatInt(other.ID, 10), namespaceLabel(site, other.ID), other.ID == moveTo})
 		}
 	}
 	n := counts[ns.ID]
