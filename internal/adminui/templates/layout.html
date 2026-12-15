@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{{block "title" .}}admin{{end}} — ntx</title>
-  <link rel="stylesheet" href="/admin/assets/admin.css">
-  <script src="/admin/assets/admin.js" defer></script>
+  <link rel="stylesheet" href="{{$.BasePath}}/admin/assets/admin.css">
+  <script src="{{$.BasePath}}/admin/assets/admin.js" defer></script>
   {{block "head" .}}{{end}}
 </head>
 <body>
@@ -13,9 +13,9 @@
     <span class="brand">ntx{{with .Site}} · {{.Name}}{{else}} · platform{{end}}</span>
     {{with .Actor}}
     <nav>
-      {{if $.Site}}<a href="/admin/posts">posts</a>{{if $.IsSiteAdmin}}<a href="/admin/members">members</a><a href="/admin/settings">settings</a>{{end}}{{end}}
-      {{if .IsPlatform}}<a href="/admin/platform/sites">sites</a><a href="/admin/platform/users">users</a>{{end}}
-      <form method="POST" action="/admin/logout" class="inline"><button type="submit" class="link">sign out</button></form>
+      {{if $.Site}}<a href="{{$.BasePath}}/admin/posts">posts</a>{{if $.IsSiteAdmin}}<a href="{{$.BasePath}}/admin/members">members</a><a href="{{$.BasePath}}/admin/settings">settings</a>{{end}}{{end}}
+      {{if .IsPlatform}}<a href="{{$.BasePath}}/admin/platform/sites">sites</a><a href="{{$.BasePath}}/admin/platform/users">users</a>{{end}}
+      <form method="POST" action="{{$.BasePath}}/admin/logout" class="inline"><button type="submit" class="link">sign out</button></form>
     </nav>
     {{end}}
   </header>

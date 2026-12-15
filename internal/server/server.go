@@ -80,11 +80,16 @@ func requestLog(next http.Handler) http.Handler {
 // path), the provider's code and state (in the callback's query), and an
 // invite token wrongly sent in /auth/start's query (it is only read from
 // the POST body, but would still be logged).
+//
+// It matches them under any path, not just the site's: an invite link from
+// before the site's path changed is a 404, but its token still works at
+// the new URL.
 func logPath(r *http.Request) string {
-	switch p := r.URL.EscapedPath(); {
-	case strings.HasPrefix(p, "/invite/"):
-		return "/invite/[redacted]"
-	case p == "/auth/callback", p == "/auth/start":
+	p := r.URL.EscapedPath()
+	if before, _, ok := strings.Cut(p, "/invite/"); ok {
+		return before + "/invite/[redacted]"
+	}
+	if strings.HasSuffix(p, "/auth/callback") || strings.HasSuffix(p, "/auth/start") {
 		return p
 	}
 	return r.URL.RequestURI()

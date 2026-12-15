@@ -70,7 +70,7 @@ func (h *Handler) MembersAdd(w http.ResponseWriter, r *http.Request) {
 			h.membersFormError(w, r, site, err)
 			return
 		}
-		http.Redirect(w, r, "/admin/members", http.StatusSeeOther)
+		h.redirect(w, r, "/admin/members")
 	})
 }
 
@@ -125,7 +125,7 @@ func (h *Handler) MemberUpdate(w http.ResponseWriter, r *http.Request) {
 			h.membersFormError(w, r, site, err)
 			return
 		}
-		http.Redirect(w, r, "/admin/members", http.StatusSeeOther)
+		h.redirect(w, r, "/admin/members")
 	})
 }
 
@@ -139,7 +139,7 @@ func (h *Handler) MemberRemove(w http.ResponseWriter, r *http.Request) {
 			h.membersFormError(w, r, site, err)
 			return
 		}
-		http.Redirect(w, r, "/admin/members", http.StatusSeeOther)
+		h.redirect(w, r, "/admin/members")
 	})
 }
 
@@ -165,7 +165,7 @@ func (h *Handler) InviteCancel(w http.ResponseWriter, r *http.Request) {
 			h.serverError(w, err)
 			return
 		}
-		http.Redirect(w, r, "/admin/members", http.StatusSeeOther)
+		h.redirect(w, r, "/admin/members")
 	})
 }
 

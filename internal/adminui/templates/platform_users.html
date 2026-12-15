@@ -7,7 +7,7 @@
     <tbody>
     {{range .Users}}
       <tr>
-        <td><a href="/admin/platform/users/{{.ID}}">{{if .IsRoot}}root{{else}}{{.Email}}{{end}}</a></td>
+        <td><a href="{{$.BasePath}}/admin/platform/users/{{.ID}}">{{if .IsRoot}}root{{else}}{{.Email}}{{end}}</a></td>
         <td>{{.Name}}</td>
         <td>{{range $i, $m := .Memberships}}{{if $i}}, {{end}}{{$m.SiteKey}}: {{$m.Role}}{{end}}</td>
         <td>{{if .IsRoot}}<span class="badge">root</span>{{else if .IsPlatformAdmin}}<span class="badge ok">platform admin</span>{{end}}</td>

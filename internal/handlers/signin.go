@@ -22,8 +22,9 @@ const flowCookie = "ntx_oauth"
 
 var errSecret = errors.New("the provider's client secret can't be decrypted")
 
-// externalURL is where a path on site is reached from outside: https on
-// the site's hostname, or in dev mode this request's scheme and port on the
+// externalURL is where one of site's own pages (path, such as
+// "/auth/callback") is reached from outside: https on the site's hostname,
+// under the site's path, or in dev mode this request's scheme and port on the
 // site's hostname (dev servers run on a port; r may be on another host,
 // such as the platform host showing a site's callback URL).
 func (h *Handler) externalURL(r *http.Request, site *models.Site, path string) string {
@@ -32,9 +33,9 @@ func (h *Handler) externalURL(r *http.Request, site *models.Site, path string) s
 		if _, p, err := net.SplitHostPort(r.Host); err == nil {
 			port = ":" + p
 		}
-		return clientip.Scheme(r) + "://" + site.Hostname + port + path
+		return clientip.Scheme(r) + "://" + site.Hostname + port + site.Path + path
 	}
-	return "https://" + site.Hostname + path
+	return "https://" + site.Hostname + site.Path + path
 }
 
 func (h *Handler) issuer(site *models.Site) string {
@@ -60,9 +61,9 @@ func (h *Handler) ssoSettings(r *http.Request, site *models.Site) (sso.Settings,
 	}, nil
 }
 
-func (h *Handler) setFlowCookie(w http.ResponseWriter, value string, maxAge int) {
+func (h *Handler) setFlowCookie(w http.ResponseWriter, site *models.Site, value string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
-		Name: flowCookie, Value: value, Path: "/auth", MaxAge: maxAge,
+		Name: flowCookie, Value: value, Path: site.Path + "/auth", MaxAge: maxAge,
 		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: !h.d.Dev,
 	})
 }
@@ -126,7 +127,7 @@ func (h *Handler) AuthStart(w http.ResponseWriter, r *http.Request) {
 			h.providerTrouble(w, r, err)
 			return
 		}
-		h.setFlowCookie(w, flow.Encode(h.d.SessionSecret), int(sso.FlowTTL.Seconds()))
+		h.setFlowCookie(w, site, flow.Encode(h.d.SessionSecret), int(sso.FlowTTL.Seconds()))
 		http.Redirect(w, r, target, http.StatusFound)
 	})
 }
@@ -134,7 +135,7 @@ func (h *Handler) AuthStart(w http.ResponseWriter, r *http.Request) {
 // AuthCallback finishes a sign-in. Every failure leaves no session.
 func (h *Handler) AuthCallback(w http.ResponseWriter, r *http.Request) {
 	h.serve(w, r, func(w http.ResponseWriter, r *http.Request, site *models.Site) {
-		h.setFlowCookie(w, "", -1)
+		h.setFlowCookie(w, site, "", -1)
 		c, err := r.Cookie(flowCookie)
 		if err != nil {
 			h.signInExpired(w, r)
@@ -200,7 +201,7 @@ func (h *Handler) AuthCallback(w http.ResponseWriter, r *http.Request) {
 			h.serverError(w, err)
 			return
 		}
-		if err := h.d.Auth.Login(w, user, &site.ID); err != nil {
+		if err := h.d.Auth.Login(w, user, site); err != nil {
 			h.serverError(w, err)
 			return
 		}

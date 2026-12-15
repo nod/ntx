@@ -1,7 +1,11 @@
 package handlers
 
 import (
+	"html"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -225,5 +229,312 @@ func TestReservedSlugsCoverRoutes(t *testing.T) {
 	}
 	if len(seen) != len(reserved) {
 		t.Errorf("routes use %v, reserved are %v", seen, reserved)
+	}
+}
+
+// pageURL finds every URL an admin page sends the browser to.
+var pageURL = regexp.MustCompile(`(?:\s(?:href|src|action|formaction|data-upload)="|content="0;url=)([^"]*)"`)
+
+// crawl fetches start and every page it leads to on host, and returns each
+// URL seen. A URL that leaves base's admin and sign-in pages, or that no
+// route answers, fails the test.
+func (e *env) crawl(host, base string, c *http.Cookie, start ...string) map[string]bool {
+	e.t.Helper()
+	isForm := func(path string) bool { // a form's action: only POST has a route
+		return e.h.routes(base != "").Match(chi.NewRouteContext(), http.MethodPost, strings.TrimPrefix(path, base))
+	}
+	seen := map[string]bool{}
+	for queue := start; len(queue) > 0; queue = queue[1:] {
+		page := queue[0]
+		rec := e.do(http.MethodGet, host, page, nil, c)
+		if rec.Code >= 300 && rec.Code != http.StatusBadRequest {
+			redirect := rec.Code < 400
+			if !redirect && !isForm(page) {
+				e.t.Errorf("%s: %d", page, rec.Code)
+			}
+			continue
+		}
+		for _, m := range pageURL.FindAllStringSubmatch(rec.Body.String(), -1) {
+			u := html.UnescapeString(m[1])
+			if seen[u] {
+				continue
+			}
+			seen[u] = true
+			if !strings.HasPrefix(u, base+"/admin/") && !strings.HasPrefix(u, base+"/auth/") {
+				e.t.Errorf("%s links to %q, outside %s/admin/ and %s/auth/", page, u, base, base)
+				continue
+			}
+			queue = append(queue, u)
+		}
+	}
+	return seen
+}
+
+func TestAdminLinksStayUnderPath(t *testing.T) {
+	atPaths(t, func(t *testing.T, e *env, base string) {
+		// Something on every page: a person with a login and a membership,
+		// an invite, and a post with pending changes.
+		e.ssoMember("writer@x.io")
+		u := e.member("w2@x.io", models.RoleContributor, false)
+		post := e.authored(u, "live", true)
+		e.pending(e.siteA.ID, u, post, "Pending")
+		inv, token, err := e.invites.Create(e.siteA.ID, "i@x.io", models.RoleContributor, false, 0, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		anon := e.crawl(hostA, base, nil, base+"/admin/login", base+"/invite/"+token, base+"/auth/callback")
+		for _, want := range []string{"/admin/assets/admin.css", "/admin/assets/admin.js", "/admin/login", "/auth/start"} {
+			if !anon[base+want] {
+				t.Errorf("signed out: no link to %s%s in %v", base, want, anon)
+			}
+		}
+		root := e.crawl(hostA, base, e.login(hostA), base+"/admin/posts")
+		id := "/admin/posts/" + itoa(post.ID)
+		for _, want := range []string{
+			"/admin/logout", "/admin/posts", "/admin/posts/new", id, id + "/edit", id + "/pending", id + "/pending/publish", id + "/pending/discard",
+			"/admin/media", "/admin/members", "/admin/members/invite",
+			"/admin/invites/" + itoa(inv.ID) + "/regenerate", "/admin/invites/" + itoa(inv.ID) + "/cancel", "/admin/settings",
+			"/admin/platform/sites", "/admin/platform/sites/new", "/admin/platform/sites/a", "/admin/platform/sites/a/delete",
+			"/admin/platform/users", "/admin/platform/users/" + itoa(u.ID), "/admin/platform/users/" + itoa(u.ID) + "/memberships",
+			"/admin/platform/users/" + itoa(u.ID) + "/memberships/a/remove", "/admin/platform/users/" + itoa(u.ID) + "/revoke", "/admin/platform/users/" + itoa(u.ID) + "/delete",
+		} {
+			if !root[base+want] {
+				t.Errorf("signed in: no link to %s%s", base, want)
+			}
+		}
+		// The platform host's pages are never under a site's path.
+		e.crawl(platformHost, "", e.login(platformHost), "/admin/platform/sites", "/admin/login")
+	})
+}
+
+// ssoMember adds a site admin to site A and signs them in, so they have a
+// linked login.
+func (e *env) ssoMember(email string) *http.Cookie {
+	e.t.Helper()
+	e.member(email, models.RoleAdmin, false)
+	rec, c := e.ssoLogin(hostA, verified("sub-"+email, email), "")
+	if rec.Code != http.StatusOK || c == nil {
+		e.t.Fatalf("sign-in: %d %s", rec.Code, rec.Body.String())
+	}
+	return c
+}
+
+func TestAdminRedirectsUnderPath(t *testing.T) {
+	atPaths(t, func(t *testing.T, e *env, base string) {
+		u := e.member("w@x.io", models.RoleContributor, false)
+		post := e.authored(u, "live", true)
+		postPath := "/admin/posts/" + itoa(post.ID)
+		discard := url.Values{"revision": {e.pending(e.siteA.ID, u, post, "P1").UpdatedAt.Format(time.RFC3339Nano)}}
+		inv, _, err := e.invites.Create(e.siteA.ID, "i@x.io", models.RoleContributor, false, 0, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		root := e.login(hostA)
+		userPath := "/admin/platform/users/" + itoa(u.ID)
+		for _, tc := range []struct {
+			name, method, path string
+			form               url.Values
+			c                  *http.Cookie
+			to                 string
+		}{
+			{"member page, signed out", "GET", "/admin/posts", nil, nil, "/admin/login"},
+			{"site admin page, signed out", "GET", "/admin/members", nil, nil, "/admin/login"},
+			{"platform page, signed out", "GET", "/admin/platform/users", nil, nil, "/admin/login"},
+			{"sign in", "POST", "/admin/login", url.Values{"username": {"root"}, "password": {e.rootPass}}, nil, "/admin/posts"},
+			{"sign-in page, signed in", "GET", "/admin/login", nil, root, "/admin/posts"},
+			{"new post", "POST", "/admin/posts", postForm("N", "new-post", "save"), root, "/admin/posts"},
+			{"save post", "POST", postPath, postForm("N", "live", "save"), root, "/admin/posts"},
+			{"discard changes", "POST", postPath + "/pending/discard", discard, root, "/admin/posts"},
+			{"delete post", "POST", postPath, postForm("N", "live", "delete"), root, "/admin/posts"},
+			{"add member", "POST", "/admin/members", url.Values{"email": {"m@x.io"}, "role": {"contributor"}}, root, "/admin/members"},
+			{"change member", "POST", "/admin/members/" + itoa(u.ID), url.Values{"role": {"admin"}}, root, "/admin/members"},
+			{"cancel invite", "POST", "/admin/invites/" + itoa(inv.ID) + "/cancel", url.Values{}, root, "/admin/members"},
+			{"save settings", "POST", "/admin/settings", url.Values{"name": {"A"}}, root, "/admin/settings"},
+			{"create site", "POST", "/admin/platform/sites", url.Values{"key": {"n"}, "hostname": {"n.example.com"}, "theme": {"t1"}}, root, "/admin/platform/sites"},
+			{"delete site", "POST", "/admin/platform/sites/n/delete", url.Values{"confirm": {"n"}}, root, "/admin/platform/sites"},
+			{"sign person out", "POST", userPath + "/revoke", url.Values{}, root, userPath},
+			{"delete person", "POST", userPath + "/delete", url.Values{}, root, "/admin/platform/users"},
+			{"sign out", "POST", "/admin/logout", url.Values{}, root, "/admin/login"},
+		} {
+			rec := e.do(tc.method, hostA, base+tc.path, tc.form, tc.c)
+			if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != base+tc.to {
+				t.Errorf("%s: %d → %q, want 303 → %q", tc.name, rec.Code, rec.Header().Get("Location"), base+tc.to)
+			}
+		}
+	})
+}
+
+func TestSignInUnderPath(t *testing.T) {
+	atPaths(t, func(t *testing.T, e *env, base string) {
+		_, token, err := e.invites.Create(e.siteA.ID, "i@x.io", models.RoleAdmin, false, 0, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		flow, back := e.startSSO(hostA, verified("s1", "i@x.io"), token)
+		if flow.Path != base+"/auth" {
+			t.Errorf("ntx_oauth Path = %q, want %q", flow.Path, base+"/auth")
+		}
+		if got := "https://" + back.Host + back.Path; got != "https://a.example.com"+base+"/auth/callback" {
+			t.Errorf("callback URL = %q", got)
+		}
+		rec := e.doWith(http.MethodGet, hostA, back.RequestURI(), nil, flow)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `content="0;url=`+base+`/admin/posts"`) || !strings.Contains(rec.Body.String(), `href="`+base+`/admin/posts"`) {
+			t.Fatalf("callback: %d %s", rec.Code, rec.Body.String())
+		}
+		if c := cookieNamed(rec, "ntx_oauth"); c == nil || c.MaxAge >= 0 || c.Path != base+"/auth" {
+			t.Errorf("ntx_oauth not cleared at its path: %+v", c)
+		}
+		sess := cookieNamed(rec, "ntx_session")
+		want := base
+		if want == "" {
+			want = "/"
+		}
+		if sess == nil || sess.Path != want {
+			t.Fatalf("ntx_session = %+v, want Path %q", sess, want)
+		}
+		rec = e.do(http.MethodPost, hostA, base+"/admin/logout", url.Values{}, sess)
+		if c := cookieNamed(rec, "ntx_session"); c == nil || c.MaxAge >= 0 || c.Path != want {
+			t.Errorf("sign-out must clear the cookie at its path: %+v", c)
+		}
+	})
+}
+
+func TestExternalURLsUnderPath(t *testing.T) {
+	atPaths(t, func(t *testing.T, e *env, base string) {
+		link := regexp.MustCompile(`value="https://a\.example\.com` + base + `/invite/([A-Za-z0-9_-]{20,})"`)
+		c := e.login(hostA)
+		rec := e.do(http.MethodPost, hostA, base+"/admin/members/invite", url.Values{"email": {"i@x.io"}, "role": {"contributor"}}, c)
+		m := link.FindStringSubmatch(rec.Body.String())
+		if m == nil {
+			t.Fatalf("no invite link under %q: %s", base, rec.Body.String())
+		}
+		if rec := e.do(http.MethodGet, hostA, base+"/invite/"+m[1], nil, nil); rec.Code != http.StatusOK {
+			t.Errorf("the invite link: %d", rec.Code)
+		}
+		invs, err := e.invites.ListPending(e.siteA.ID, time.Now())
+		if err != nil || len(invs) != 1 {
+			t.Fatal(invs, err)
+		}
+		rec = e.do(http.MethodPost, hostA, base+"/admin/invites/"+itoa(invs[0].ID)+"/regenerate", url.Values{}, c)
+		if link.FindStringSubmatch(rec.Body.String()) == nil {
+			t.Errorf("no new link under %q: %s", base, rec.Body.String())
+		}
+		// Shown on another host, the callback URL is still the site's own.
+		for _, host := range []string{hostA, platformHost} {
+			rec := e.do(http.MethodGet, host, e.base(host)+"/admin/platform/sites/a", nil, e.login(host))
+			if want := `value="https://a.example.com` + base + `/auth/callback"`; !strings.Contains(rec.Body.String(), want) {
+				t.Errorf("site form on %s lacks %s: %s", host, want, rec.Body.String())
+			}
+		}
+	})
+}
+
+// siteAForm is the site form for site A as the browser would send it back,
+// with its provider untouched.
+func (e *env) siteAForm(path string) url.Values {
+	return url.Values{
+		"hostname": {hostA}, "path": {path}, "name": {"Site A"}, "theme": {"t1"},
+		"provider_type": {models.ProviderAuth0}, "provider_domain": {"a-tenant.example.com"}, "provider_client_id": {e.fake.ClientID},
+	}
+}
+
+func TestSiteFormSavesPath(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(platformHost)
+	save := func(path string) *httptest.ResponseRecorder {
+		t.Helper()
+		return e.do(http.MethodPost, platformHost, "/admin/platform/sites/a", e.siteAForm(path), c)
+	}
+	if rec := save("posts/"); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/admin/platform/sites" {
+		t.Fatalf("saving a path: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := e.storedSite("a").Path; got != "/posts" {
+		t.Fatalf("stored path %q, want /posts", got)
+	}
+	if rec := e.do(http.MethodGet, hostA, "/posts", nil, nil); rec.Code != http.StatusOK {
+		t.Errorf("/posts straight after saving: %d", rec.Code)
+	}
+	if body := e.do(http.MethodGet, platformHost, "/admin/platform/sites/a", nil, c).Body.String(); !strings.Contains(body, `name="path" value="/posts"`) {
+		t.Errorf("the form must show the path: %s", body)
+	}
+	if body := e.do(http.MethodGet, platformHost, "/admin/platform/sites", nil, c).Body.String(); !strings.Contains(body, "a.example.com/posts<") {
+		t.Errorf("the sites list must show the path: %s", body)
+	}
+
+	// The site's own settings don't include the path, and must not drop it.
+	if rec := e.do(http.MethodPost, hostA, "/posts/admin/settings", url.Values{"name": {"Renamed"}}, e.login(hostA)); rec.Code != http.StatusSeeOther {
+		t.Fatalf("saving settings: %d", rec.Code)
+	}
+	if got := e.storedSite("a"); got.Path != "/posts" || got.Name != "Renamed" {
+		t.Errorf("after saving settings: path %q, name %q", got.Path, got.Name)
+	}
+
+	for _, bad := range []string{"/a b", "https://example.com/posts", "/../x"} {
+		if rec := save(bad); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `class="error"`) || !strings.Contains(rec.Body.String(), "must look like") {
+			t.Errorf("path %q: expected the form with an error, got %d: %s", bad, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := save(""); rec.Code != http.StatusSeeOther || e.storedSite("a").Path != "" {
+		t.Fatalf("removing the path: %d, stored %q", rec.Code, e.storedSite("a").Path)
+	}
+	e.publish("admin", "Admin Post", "hi")
+	rec := save("/posts")
+	if rec.Code != http.StatusOK || !strings.Contains(html.UnescapeString(rec.Body.String()), `change them first: "admin"`) || e.storedSite("a").Path != "" {
+		t.Errorf("a clashing post: %d, stored %q: %s", rec.Code, e.storedSite("a").Path, rec.Body.String())
+	}
+
+	if rec := e.do(http.MethodPost, platformHost, "/admin/platform/sites", url.Values{"key": {"new"}, "hostname": {"new.example.com"}, "path": {"/notes"}, "theme": {"t1"}}, c); rec.Code != http.StatusSeeOther {
+		t.Fatalf("creating a site with a path: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.do(http.MethodGet, "new.example.com", "/notes", nil, nil); rec.Code != http.StatusOK {
+		t.Errorf("a new site's path: %d", rec.Code)
+	}
+}
+
+// A post with a slug ntx uses itself is refused in the editor, with the
+// text kept.
+func TestEditorRefusesReservedSlugUnderPath(t *testing.T) {
+	atPaths(t, func(t *testing.T, e *env, base string) {
+		rec := e.do(http.MethodPost, hostA, base+"/admin/posts", postForm("My Title", "static", "publish"), e.login(hostA))
+		if base == "" {
+			if rec.Code != http.StatusSeeOther {
+				t.Fatalf("at the root: %d %s", rec.Code, rec.Body.String())
+			}
+			return
+		}
+		body := html.UnescapeString(rec.Body.String())
+		if rec.Code != http.StatusOK || !strings.Contains(body, `the slug "static" is used by ntx's own pages`) || !strings.Contains(body, "My Title") {
+			t.Fatalf("under a path: %d %s", rec.Code, body)
+		}
+	})
+}
+
+// Editing the path of the site you're on moves the admin you're using: the
+// next page has to be at the new path, or it's a 404.
+func TestEditingOwnSitesPath(t *testing.T) {
+	e := newEnv(t)
+	c := e.login(hostA)
+	rec := e.do(http.MethodPost, hostA, "/admin/platform/sites/a", e.siteAForm("/posts"), c)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/posts/admin/platform/sites" {
+		t.Fatalf("setting the path: %d → %q", rec.Code, rec.Header().Get("Location"))
+	}
+	// The old session ended with the old path.
+	rec = e.do(http.MethodGet, hostA, "/posts/admin/platform/sites", nil, c)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/posts/admin/login" {
+		t.Fatalf("the session from the root: %d → %q, want 303 to sign-in", rec.Code, rec.Header().Get("Location"))
+	}
+
+	// The site's fields are saved before its provider, so a refused provider
+	// re-shows the form with the path already changed.
+	form := e.siteAForm("/news")
+	form.Set("provider_client_id", "")
+	rec = e.do(http.MethodPost, hostA, "/posts/admin/platform/sites/a", form, e.login(hostA))
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, "a client ID is required") {
+		t.Fatalf("refused provider: %d %s", rec.Code, body)
+	}
+	if e.storedSite("a").Path != "/news" || !strings.Contains(body, `action="/news/admin/platform/sites/a"`) || strings.Contains(body, `"/posts/admin`) {
+		t.Errorf("the form must be at the new path (stored %q): %s", e.storedSite("a").Path, body)
 	}
 }

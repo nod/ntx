@@ -39,6 +39,8 @@ type env struct {
 	fake    *ssotest.Provider
 	siteA   *models.Site
 	siteB   *models.Site
+	sites   *models.SiteStore
+	reg     *sitereg.Registry
 }
 
 func writeTheme(t *testing.T, root, name string) {
@@ -133,6 +135,7 @@ func setupMode(t *testing.T, dev bool, opts ...func(*handlers.Deps)) *env {
 	return &env{
 		t: t, ts: ts, themes: themesRoot, posts: posts, siteA: a, siteB: b, fake: fake,
 		people: people.New(users, ids, mems, invites), invites: invites,
+		sites: sites, reg: reg,
 	}
 }
 
@@ -395,6 +398,81 @@ func TestRequestLogRedactsTokens(t *testing.T) {
 	}
 }
 
+// setPath serves site A under path.
+func (e *env) setPath(path string) {
+	e.t.Helper()
+	e.siteA.Path = path
+	if err := e.sites.Update(e.siteA, platformHost); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := e.reg.Reload(); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// Secrets stay out of the log wherever a site is served. That includes an
+// invite link from before the path changed: it's a 404 now, but its token
+// still works at the new URL.
+func TestRequestLogRedactsUnderAnyPath(t *testing.T) {
+	e := setup(t)
+	e.setPath("/a/b")
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	for _, path := range []string{
+		"/a/b/invite/SECRET1", "/a/b/invite/SECRET2/", "/a/b/auth/callback?code=SECRET3&state=SECRET4", "/a/b/auth/start?invite=SECRET5",
+		"/invite/SECRET6", "/old/invite/SECRET7?x=SECRET8", "/auth/callback?code=SECRET9",
+	} {
+		e.do(http.MethodGet, "a.example.com", path, nil, nil, nil)
+	}
+	e.do(http.MethodGet, "a.example.com", "/a/b?tag=shown", nil, nil, nil)
+	out := buf.String()
+	if strings.Contains(out, "SECRET") {
+		t.Errorf("request log leaks a secret: %s", out)
+	}
+	for _, want := range []string{
+		"//a.example.com/a/b/invite/[redacted] 404", "//a.example.com/a/b/auth/callback 400", "//a.example.com/a/b/auth/start 302",
+		"//a.example.com/invite/[redacted] 404", "//a.example.com/old/invite/[redacted] 404", "//a.example.com/a/b?tag=shown 200",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("request log lacks %q: %s", want, out)
+		}
+	}
+}
+
+// The whole stack under a path, as a browser behind a proxy sees it.
+func TestSiteUnderPathBehindProxy(t *testing.T) {
+	e := setupMode(t, false)
+	e.setPath("/posts")
+	if _, err := e.people.AddMember(e.siteA.ID, "m@x.io", models.RoleAdmin, false); err != nil {
+		t.Fatal(err)
+	}
+	proxied := map[string]string{"X-Forwarded-Proto": "https", "X-Forwarded-For": "203.0.113.9"}
+	resp, _ := e.do(http.MethodGet, "a.example.com", "/posts/admin/posts", nil, proxied, nil)
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/posts/admin/login" {
+		t.Fatalf("anonymous: %d → %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	resp, _ = e.do(http.MethodGet, "a.example.com", "/posts/auth/start", nil, proxied, nil)
+	authURL, err := url.Parse(resp.Header.Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := authURL.Query().Get("redirect_uri"); got != "https://a.example.com/posts/auth/callback" {
+		t.Fatalf("redirect_uri = %q", got)
+	}
+	sess := cookieOf(e.ssoLogin("a.example.com", "m@x.io", proxied), "ntx_session")
+	if sess == nil || !sess.Secure || sess.Path != "/posts" {
+		t.Fatalf("session cookie: %+v", sess)
+	}
+	if resp, _ := e.do(http.MethodGet, "a.example.com", "/posts/admin/posts", nil, proxied, sess); resp.StatusCode != http.StatusOK {
+		t.Errorf("/posts/admin/posts signed in: %d", resp.StatusCode)
+	}
+	if resp, _ := e.do(http.MethodGet, "a.example.com", "/admin/posts", nil, proxied, sess); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("/admin/posts outside the path: %d, want 404", resp.StatusCode)
+	}
+}
+
 func cookieOf(resp *http.Response, name string) *http.Cookie {
 	for _, c := range resp.Cookies() {
 		if c.Name == name {
@@ -409,7 +487,7 @@ func cookieOf(resp *http.Response, name string) *http.Cookie {
 func (e *env) ssoLogin(host, email string, headers map[string]string) *http.Response {
 	e.t.Helper()
 	e.fake.SetNext(ssotest.Identity{Subject: "sub-" + email, Email: email, EmailVerified: true})
-	resp, _ := e.do(http.MethodGet, host, "/auth/start", nil, headers, nil)
+	resp, _ := e.do(http.MethodGet, host, e.reg.ByHost(host).Path+"/auth/start", nil, headers, nil)
 	if resp.StatusCode != http.StatusFound {
 		e.t.Fatalf("/auth/start: %d", resp.StatusCode)
 	}

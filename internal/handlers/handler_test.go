@@ -286,7 +286,7 @@ func (e *env) member(email, role string, canPublish bool) *models.User {
 func (e *env) sessionFor(u *models.User) *http.Cookie {
 	e.t.Helper()
 	rec := httptest.NewRecorder()
-	if err := e.am.Login(rec, u, &e.siteA.ID); err != nil {
+	if err := e.am.Login(rec, u, e.siteA); err != nil {
 		e.t.Fatal(err)
 	}
 	return cookieNamed(rec, "ntx_session")

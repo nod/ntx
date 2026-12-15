@@ -18,6 +18,18 @@ import (
 
 func withSite(r *http.Request, site *models.Site) *http.Request { return sitectx.With(r, site) }
 
+// withFreshSite returns r with its site read again from the registry, after
+// a change that may have moved the site the request came in on: links and
+// redirects then use the path it has now.
+func (h *Handler) withFreshSite(r *http.Request) *http.Request {
+	if cur := sitectx.From(r); cur != nil {
+		if site := h.d.Registry.ByID(cur.ID); site != nil {
+			return withSite(r, site)
+		}
+	}
+	return r
+}
+
 func (h *Handler) themeNames() []string {
 	names, err := themes.List(h.d.ThemesPath)
 	if err != nil {
@@ -42,6 +54,7 @@ func siteFromForm(r *http.Request) *models.Site {
 	return &models.Site{
 		Key:              r.FormValue("key"),
 		Hostname:         r.FormValue("hostname"),
+		Path:             models.NormalizePath(r.FormValue("path")),
 		Name:             r.FormValue("name"),
 		Description:      r.FormValue("description"),
 		AboutSlug:        r.FormValue("about_slug"),
@@ -98,6 +111,7 @@ func (h *Handler) saveSite(w http.ResponseWriter, r *http.Request, form *models.
 		h.serverError(w, rerr)
 		return false
 	}
+	r = h.withFreshSite(r)
 	if err != nil {
 		var v *models.ValidationError
 		if errors.As(err, &v) {
@@ -113,7 +127,7 @@ func (h *Handler) saveSite(w http.ResponseWriter, r *http.Request, form *models.
 func (h *Handler) PlatformCreateSite(w http.ResponseWriter, r *http.Request) {
 	form := siteFromForm(r)
 	if h.saveSite(w, r, form, true, func() error { return h.d.Sites.Create(form, h.d.PlatformHostname) }) {
-		http.Redirect(w, r, "/admin/platform/sites", http.StatusSeeOther)
+		h.redirect(w, r, "/admin/platform/sites")
 	}
 }
 
@@ -153,7 +167,7 @@ func (h *Handler) PlatformUpdateSite(w http.ResponseWriter, r *http.Request) {
 		}, sealed)
 	}
 	if h.saveSite(w, r, form, false, save) {
-		http.Redirect(w, r, "/admin/platform/sites", http.StatusSeeOther)
+		h.redirect(w, h.withFreshSite(r), "/admin/platform/sites")
 	}
 }
 
@@ -191,8 +205,8 @@ func (h *Handler) PlatformDeleteSite(w http.ResponseWriter, r *http.Request) {
 	}
 	// Deleting the site you're signed in on also deleted your session.
 	if cur := sitectx.From(r); cur != nil && cur.ID == site.ID {
-		http.Redirect(w, r, "/admin/login", http.StatusSeeOther)
+		h.redirect(w, r, "/admin/login")
 		return
 	}
-	http.Redirect(w, r, "/admin/platform/sites", http.StatusSeeOther)
+	h.redirect(w, r, "/admin/platform/sites")
 }

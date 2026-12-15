@@ -17,7 +17,7 @@
         <td>{{.User.Name}}</td>
         {{if .Manageable}}
         <td colspan="2">
-          <form method="POST" action="/admin/members/{{.User.ID}}" class="inline">
+          <form method="POST" action="{{$.BasePath}}/admin/members/{{.User.ID}}" class="inline">
             <select name="role" aria-label="role">
               <option value="contributor"{{if eq .Membership.Role "contributor"}} selected{{end}}>contributor</option>
               <option value="admin"{{if eq .Membership.Role "admin"}} selected{{end}}>admin</option>
@@ -27,7 +27,7 @@
           </form>
         </td>
         <td>
-          <form method="POST" action="/admin/members/{{.User.ID}}/remove" class="inline">
+          <form method="POST" action="{{$.BasePath}}/admin/members/{{.User.ID}}/remove" class="inline">
             <button type="submit" class="danger" data-confirm="Remove {{.User.Email}} from this site?">remove</button>
           </form>
         </td>
@@ -51,8 +51,8 @@
         <td>{{.Role}}{{if and .CanPublish (eq .Role "contributor")}} (can publish){{end}}</td>
         <td>{{.ExpiresAt.Format "2006-01-02"}}</td>
         <td>
-          <form method="POST" action="/admin/invites/{{.ID}}/regenerate" class="inline"><button type="submit">new link</button></form>
-          <form method="POST" action="/admin/invites/{{.ID}}/cancel" class="inline"><button type="submit" class="danger">cancel</button></form>
+          <form method="POST" action="{{$.BasePath}}/admin/invites/{{.ID}}/regenerate" class="inline"><button type="submit">new link</button></form>
+          <form method="POST" action="{{$.BasePath}}/admin/invites/{{.ID}}/cancel" class="inline"><button type="submit" class="danger">cancel</button></form>
         </td>
       </tr>
     {{else}}
@@ -63,7 +63,7 @@
 
   <h2>add or invite someone</h2>
   <p class="hint"><strong>Add</strong> gives them access now; they sign in with the site's provider using this email. <strong>Invite</strong> makes a link for you to send.</p>
-  <form method="POST" action="/admin/members" class="stack">
+  <form method="POST" action="{{$.BasePath}}/admin/members" class="stack">
     <label for="email">email</label>
     <input type="email" id="email" name="email" required>
     <label for="role">role</label>
@@ -74,7 +74,7 @@
     <label><input type="checkbox" name="can_publish"> can publish (contributors)</label>
     <div class="actions">
       <button type="submit" class="primary">add</button>
-      <button type="submit" formaction="/admin/members/invite">invite</button>
+      <button type="submit" formaction="{{$.BasePath}}/admin/members/invite">invite</button>
     </div>
   </form>
 </section>

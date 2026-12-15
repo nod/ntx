@@ -73,8 +73,17 @@ func (e *env) person(t *testing.T, email, role string) *models.User {
 // login signs user in through m and returns the session cookie.
 func login(t *testing.T, m *Manager, user *models.User, siteID *int64) *http.Cookie {
 	t.Helper()
+	var site *models.Site
+	if siteID != nil {
+		site = &models.Site{ID: *siteID}
+	}
+	return loginOn(t, m, user, site)
+}
+
+func loginOn(t *testing.T, m *Manager, user *models.User, site *models.Site) *http.Cookie {
+	t.Helper()
 	rec := httptest.NewRecorder()
-	if err := m.Login(rec, user, siteID); err != nil {
+	if err := m.Login(rec, user, site); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range rec.Result().Cookies() {
@@ -152,6 +161,29 @@ func TestCookieAttributes(t *testing.T) {
 	}
 }
 
+// Another app may answer on the same hostname outside the site's path: it
+// mustn't be sent the session.
+func TestCookieLimitedToSitePath(t *testing.T) {
+	e := newEnv(t)
+	m := e.manager(hash1)
+	site := &models.Site{ID: e.siteID, Path: "/posts"}
+	c := loginOn(t, m, e.root, site)
+	if c.Path != "/posts" {
+		t.Errorf("session cookie Path = %q, want /posts", c.Path)
+	}
+	// Clearing a cookie only works with the path it was set with.
+	req := httptest.NewRequest(http.MethodPost, "/posts/admin/logout", nil)
+	req.AddCookie(c)
+	rec := httptest.NewRecorder()
+	if err := m.Logout(rec, req, site); err != nil {
+		t.Fatal(err)
+	}
+	cleared := rec.Result().Cookies()
+	if len(cleared) != 1 || cleared[0].MaxAge >= 0 || cleared[0].Path != "/posts" {
+		t.Errorf("Logout set %+v, want ntx_session cleared with Path /posts", cleared)
+	}
+}
+
 func TestLogoutDeletesSession(t *testing.T) {
 	e := newEnv(t)
 	m := e.manager(hash1)
@@ -159,7 +191,7 @@ func TestLogoutDeletesSession(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/admin/logout", nil)
 	req.AddCookie(c)
 	rec := httptest.NewRecorder()
-	if err := m.Logout(rec, req); err != nil {
+	if err := m.Logout(rec, req, &models.Site{ID: e.siteID}); err != nil {
 		t.Fatal(err)
 	}
 	if a := actorFor(m, c, e.siteID, true); a != nil {
