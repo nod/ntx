@@ -223,8 +223,13 @@ func (h *Handler) templates(site *models.Site) (*TemplateCache, error) {
 	return tc, nil
 }
 
+// siteData is what every theme template gets. Links in a theme start with
+// BasePath ("" at the root), or BlogPath for posts, so that the theme works
+// wherever the site is served.
 func siteData(site *models.Site) map[string]interface{} {
 	return map[string]interface{}{
+		"BasePath":        site.Path,
+		"BlogPath":        blogPath(site),
 		"SiteName":        site.Name,
 		"SiteURL":         site.Hostname,
 		"SiteDescription": site.Description,

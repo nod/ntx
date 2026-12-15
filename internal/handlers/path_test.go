@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -594,4 +596,116 @@ func TestUploadedImageShowsAtAnyPath(t *testing.T) {
 			t.Errorf("at %q: image at %q: %d, %d bytes", base, m[1], got.Code, got.Body.Len())
 		}
 	}
+}
+
+// useShippedTheme puts one of the repo's own themes on site A.
+func (e *env) useShippedTheme(name string) {
+	e.t.Helper()
+	if err := os.CopyFS(filepath.Join(e.themes, name), os.DirFS(filepath.Join("..", "..", "themes", name))); err != nil {
+		e.t.Fatal(err)
+	}
+	e.siteA.Theme = name
+	e.setPath(e.siteA.Path)
+}
+
+// rootRelative finds every URL on a public page that starts at the
+// hostname's root.
+var rootRelative = regexp.MustCompile(`(?:href|src|action|content)="(/[^"]*)"|url\((/[^)]*)\)`)
+
+func TestShippedThemesFollowPath(t *testing.T) {
+	entries, err := os.ReadDir(filepath.Join("..", "..", "themes"))
+	if err != nil || len(entries) < 3 {
+		t.Fatal(entries, err)
+	}
+	for _, theme := range entries {
+		t.Run(theme.Name(), func(t *testing.T) {
+			atPaths(t, func(t *testing.T, e *env, base string) {
+				e.useShippedTheme(theme.Name())
+				e.publish("hello", "Hello", "hi", "go lang")
+				e.publish("about", "About", "hi")
+				blog := blogAt(base)
+				pages := []string{blog, blog + "?tag=go+lang", blog + "/hello"}
+				home := base
+				if base == "" {
+					pages = append(pages, "/")
+					home = "/"
+				}
+				links := map[string]bool{}
+				for _, page := range pages {
+					rec := e.do(http.MethodGet, hostA, page, nil, nil)
+					if rec.Code != http.StatusOK {
+						t.Fatalf("%s: %d %s", page, rec.Code, rec.Body.String())
+					}
+					for _, m := range rootRelative.FindAllStringSubmatch(rec.Body.String(), -1) {
+						links[html.UnescapeString(m[1]+m[2])] = true
+					}
+				}
+				for _, want := range []string{home, blog, blog + "/hello", blog + "?tag=go%20lang", base + "/about", base + "/static/css/main.css"} {
+					if !links[want] {
+						t.Errorf("no link to %s in %v", want, links)
+					}
+				}
+				for link := range links {
+					if link != base && !strings.HasPrefix(link, base+"/") && !strings.HasPrefix(link, base+"?") {
+						t.Errorf("a link leaves the site's path: %s", link)
+					}
+					// The shipped themes link to /projects, which a site
+					// has only if it defines that section.
+					if strings.HasPrefix(link, base+"/projects") {
+						continue
+					}
+					if rec := e.do(http.MethodGet, hostA, link, nil, nil); rec.Code != http.StatusOK && rec.Code != http.StatusFound {
+						t.Errorf("%s: %d", link, rec.Code)
+					}
+				}
+			})
+		})
+	}
+}
+
+// The tree is served at the domain's root, so a path is a folder in it.
+func TestGenerateUnderPath(t *testing.T) {
+	atPaths(t, func(t *testing.T, e *env, base string) {
+		e.editTheme("templates/blog/post.html", `{{template "base.html" .}}{{define "content"}}{{.Post.Title}} {{.Rendered}} {{.BasePath}}|{{.BlogPath}}{{end}}`, 1)
+		e.addSection()
+		img, data := e.uploaded()
+		e.publish("hello", "Hello Post", "![cat]("+img+")")
+		e.publish("about", "About Us", "hi")
+		out := t.TempDir()
+		if err := e.h.Generate(out); err != nil {
+			t.Fatal(err)
+		}
+		read := func(url string) string {
+			t.Helper()
+			b, err := os.ReadFile(filepath.Join(out, "a", filepath.FromSlash(url)))
+			if err != nil {
+				t.Error(err)
+			}
+			return string(b)
+		}
+		blog := blogAt(base)
+		for url, want := range map[string]string{
+			blog + "/index.html":              "Hello Post",
+			blog + "/hello/index.html":        "Hello Post <p><img src=\"" + base + img + "\" alt=\"cat\"></p>\n " + base + "|" + blog,
+			blog + "/about/index.html":        "About Us",
+			base + "/projects/one/index.html": "project One",
+			base + "/static/css/x.css":        "body{}",
+			base + img:                        string(data),
+		} {
+			if got := read(url); !strings.Contains(got, want) {
+				t.Errorf("%s = %q, want %q in it", url, got, want)
+			}
+		}
+		if base == "" {
+			if got := read("/index.html"); !strings.Contains(got, "home of Site A") {
+				t.Errorf("/index.html = %q", got)
+			}
+			return
+		}
+		// Nothing outside the folder: that's the rest of the domain.
+		top, err := os.ReadDir(filepath.Join(out, "a"))
+		if err != nil || len(top) != 1 || top[0].Name() != "posts" {
+			t.Errorf("the tree holds %v (%v), want only posts/", top, err)
+		}
+	})
 }
