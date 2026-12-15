@@ -79,6 +79,8 @@ type postRow struct {
 	// Pending: the post has changes waiting for a site admin; Review:
 	// this actor can publish or discard them.
 	Pending, Review bool
+	// Namespace is where the post is, on a site with several.
+	Namespace string
 }
 
 func postStatus(p *models.Post) string {
@@ -132,6 +134,9 @@ func (h *Handler) Posts(w http.ResponseWriter, r *http.Request) {
 			if p.AuthorID != nil {
 				rows[i].Author = authorLabel(authors[*p.AuthorID])
 			}
+			if len(site.Namespaces) > 1 {
+				rows[i].Namespace = namespaceLabel(site, p.NamespaceID)
+			}
 		}
 		data := map[string]any{"Posts": rows, "ShowStats": admin}
 		if admin {
@@ -149,7 +154,8 @@ func (h *Handler) Posts(w http.ResponseWriter, r *http.Request) {
 // editor renders the post editor, offering only the actions the actor is
 // allowed. A post with ID 0 is new. Mode "pending" is a contributor's own
 // live-once post without can_publish: the form shows their pending
-// changes (if any), the slug is fixed, and Save stores a revision.
+// changes (if any), the slug is fixed, and Save stores a revision. With an
+// errMsg, post is what they typed, and is shown as it is.
 func (h *Handler) editor(w http.ResponseWriter, r *http.Request, site *models.Site, post *models.Post, errMsg string) {
 	h.editorStatus(w, r, site, http.StatusOK, post, errMsg)
 }
@@ -157,6 +163,11 @@ func (h *Handler) editor(w http.ResponseWriter, r *http.Request, site *models.Si
 func (h *Handler) editorStatus(w http.ResponseWriter, r *http.Request, site *models.Site, status int, post *models.Post, errMsg string) {
 	a := auth.ActorFrom(r)
 	data := map[string]any{"Post": post, "Error": errMsg, "Mode": "direct"}
+	ns := int64(0)
+	if post != nil {
+		ns = post.NamespaceID
+	}
+	data["Namespaces"] = namespaceChoices(site, ns)
 	if post == nil || post.ID == 0 {
 		data["CanPublish"], data["CanDelete"] = authz.CanPublishOwn(a), false
 		h.adminStatus(w, r, status, "editor", data)
@@ -168,16 +179,21 @@ func (h *Handler) editorStatus(w http.ResponseWriter, r *http.Request, site *mod
 		return
 	}
 	data["Pending"] = rev
+	if data["Landing"], err = h.landingOf(site, post.ID); err != nil {
+		h.serverError(w, err)
+		return
+	}
 	// Base is the post as this editor shows it. A save that turns into
 	// pending changes -- including a draft published while it was open --
 	// compares against it to warn the reviewer.
 	data["Base"] = post.ContentUpdatedAt.Format(time.RFC3339Nano)
 	if authz.SavesAsPending(a, post) {
 		data["Mode"] = "pending"
-		if rev != nil {
+		if rev != nil && errMsg == "" {
 			shown := *post
 			shown.Title, shown.Body, shown.Tags = rev.Title, rev.Body, rev.Tags
 			data["Post"] = &shown
+			data["Namespaces"] = namespaceChoices(site, rev.NamespaceID)
 		}
 	} else {
 		data["CanPublish"], data["CanDelete"] = authz.CanPublishPost(a, post), authz.CanDeletePost(a, post)
@@ -264,13 +280,28 @@ func (h *Handler) UpdatePost(w http.ResponseWriter, r *http.Request) {
 
 		updated := postFromForm(r)
 		updated.ID = existing.ID
+		_, hasNamespace := r.Form["namespace"]
+		if !hasNamespace {
+			updated.NamespaceID = existing.NamespaceID
+		}
 		if authz.SavesAsPending(a, existing) {
 			// The edit waits for a site admin; the post is not touched.
 			if action != "save" {
 				h.forbidden(w, r)
 				return
 			}
-			h.savePending(w, r, ps, updated)
+			if !hasNamespace {
+				// Their earlier choice, which this editor showed nothing of.
+				rev, err := ps.GetPending(existing.ID)
+				if err != nil {
+					h.serverError(w, err)
+					return
+				}
+				if rev != nil {
+					updated.NamespaceID = rev.NamespaceID
+				}
+			}
+			h.savePending(w, r, site, existing, updated)
 			return
 		}
 
@@ -300,7 +331,7 @@ func (h *Handler) UpdatePost(w http.ResponseWriter, r *http.Request) {
 				// published since it was read, the edit waits for review.
 				err = ps.UpdateDraft(updated)
 				if errors.Is(err, models.ErrLiveOnce) {
-					h.savePending(w, r, ps, updated)
+					h.savePending(w, r, site, existing, updated)
 					return
 				}
 			}
@@ -338,16 +369,24 @@ func (h *Handler) editConflict(w http.ResponseWriter, r *http.Request, site *mod
 		"Someone else changed this post since you opened it. Your version is below, and nothing was saved. Save again to replace their changes with yours, or open the post in another tab to see theirs.")
 }
 
-// savePending stores the form's edit as the post's pending changes and
-// returns to the posts list.
-func (h *Handler) savePending(w http.ResponseWriter, r *http.Request, ps *models.PostStore, edit *models.Post) {
+// savePending stores the form's edit as the pending changes of the post
+// existing and returns to the posts list.
+func (h *Handler) savePending(w http.ResponseWriter, r *http.Request, site *models.Site, existing, edit *models.Post) {
 	// Without the base the editor sent, there's no telling what the
 	// contributor saw: the zero time marks the revision stale.
 	base, err := time.Parse(time.RFC3339Nano, r.FormValue("base"))
 	if err != nil {
 		base = time.Time{}
 	}
-	if _, err := ps.SavePending(auth.ActorFrom(r).User.ID, edit, base); err != nil {
+	_, err = h.posts(site).SavePending(auth.ActorFrom(r).User.ID, edit, base)
+	var v *models.ValidationError
+	if errors.As(err, &v) {
+		// Still based on what they opened, not on the post as it is now.
+		edit.Slug, edit.AuthorID, edit.FirstPublishedAt, edit.ContentUpdatedAt = existing.Slug, existing.AuthorID, existing.FirstPublishedAt, base
+		h.editor(w, r, site, edit, v.Msg)
+		return
+	}
+	if err != nil {
 		h.serverError(w, err)
 		return
 	}
@@ -375,6 +414,9 @@ func (h *Handler) postFromParam(w http.ResponseWriter, r *http.Request, site *mo
 	return post, true
 }
 
+// postFromForm reads the editor's form. Without a namespace field (there was
+// only one to choose) the post is in the first one; what's in the field is
+// checked when the post is saved.
 func postFromForm(r *http.Request) *models.Post {
 	var tags []string
 	for _, t := range strings.Split(r.FormValue("tags"), ",") {
@@ -382,10 +424,18 @@ func postFromForm(r *http.Request) *models.Post {
 			tags = append(tags, t)
 		}
 	}
-	return &models.Post{
+	post := &models.Post{
 		Slug:  r.FormValue("slug"),
 		Title: r.FormValue("title"),
 		Body:  r.FormValue("body"),
 		Tags:  tags,
 	}
+	if v, ok := r.Form["namespace"]; ok {
+		id, err := strconv.ParseInt(v[0], 10, 64)
+		if err != nil {
+			id = -1 // no namespace has it
+		}
+		post.NamespaceID = id
+	}
+	return post
 }

@@ -17,7 +17,13 @@
       <a href="{{$.BasePath}}/admin/posts/{{.ID}}/edit">{{.Title}}</a>
       <span class="muted">{{.Slug}}</span>
       <span class="badge{{if eq .Status "published"}} ok{{end}}">{{.Status}}</span>
+      {{- if .Landing}}
+      <span class="badge">landing page</span>
+      {{- end}}
       {{if .Pending}}<span class="badge warn">pending changes</span>{{if .Review}} <a href="{{$.BasePath}}/admin/posts/{{.ID}}/pending">review</a>{{end}}{{end}}
+      {{- with .Namespace}}
+      <span class="muted">{{.}}</span>
+      {{- end}}
       <span class="muted">{{.Author}}</span>
       <span class="muted">{{.UpdatedAt.Format "2006-01-02"}}</span>
     </li>
