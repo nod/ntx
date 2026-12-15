@@ -121,8 +121,10 @@ func (s *MembershipStore) Remove(userID, siteID int64) error {
 
 // ListForSite returns the site's members with their users, by email.
 func (s *MembershipStore) ListForSite(siteID int64) ([]Member, error) {
+	// A named field with the tag: GORM skips an embedded unexported struct,
+	// and the membership columns would be dropped without an error.
 	type row struct {
-		dbMembership
+		Membership      dbMembership `gorm:"embedded"`
 		Email           *string
 		Name            string
 		IsPlatformAdmin bool
@@ -139,11 +141,11 @@ func (s *MembershipStore) ListForSite(siteID int64) ([]Member, error) {
 	}
 	out := make([]Member, len(rows))
 	for i, r := range rows {
-		u := User{ID: r.UserID, Name: r.Name, IsPlatformAdmin: r.IsPlatformAdmin}
+		u := User{ID: r.Membership.UserID, Name: r.Name, IsPlatformAdmin: r.IsPlatformAdmin}
 		if r.Email != nil {
 			u.Email = *r.Email
 		}
-		out[i] = Member{Membership: *toMembership(r.dbMembership), User: u}
+		out[i] = Member{Membership: *toMembership(r.Membership), User: u}
 	}
 	return out, nil
 }
