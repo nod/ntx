@@ -1,0 +1,24 @@
+{{define "title"}}namespaces{{end}}
+{{define "content"}}
+<section>
+  <div class="row">
+    <h1>namespaces</h1>
+    <a href="{{$.BasePath}}/admin/namespaces/new" class="button primary">add a namespace</a>
+  </div>
+  <p class="muted">Each has its own address and its own list of posts. You choose a post's namespace in its editor.</p>
+  <table>
+    <thead><tr><th>name</th><th>route</th><th>landing page</th><th>posts</th><th></th></tr></thead>
+    <tbody>
+    {{range .Rows}}
+      <tr>
+        <td>{{.Label}}{{if .First}} <span class="muted">(where new posts start)</span>{{end}}</td>
+        <td><code>{{.Route}}</code></td>
+        <td>{{with .Landing}}<a href="{{$.BasePath}}/admin/posts/{{.ID}}/edit">{{.Title}}</a>{{else}}<span class="muted">list of posts</span>{{end}}</td>
+        <td>{{.Posts}}</td>
+        <td><a href="{{$.BasePath}}/admin/namespaces/{{.ID}}">edit</a>{{if not .First}} · <a href="{{$.BasePath}}/admin/namespaces/{{.ID}}/delete">delete</a>{{end}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+</section>
+{{end}}

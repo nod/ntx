@@ -1,0 +1,37 @@
+{{define "title"}}{{if .IsNew}}add a namespace{{else}}edit namespace{{end}}{{end}}
+{{define "content"}}
+<section>
+  <div class="row">
+    <h1>{{if .IsNew}}add a namespace{{else}}edit namespace{{end}}</h1>
+    <a href="{{$.BasePath}}/admin/namespaces" class="button">back</a>
+  </div>
+  {{$f := .Form}}
+  <form method="POST" action="{{$.BasePath}}/admin/namespaces{{if not .IsNew}}/{{$f.ID}}{{end}}" class="stack">
+    <label for="name">name</label>
+    <input type="text" id="name" name="name" value="{{$f.Name}}" placeholder="{{if $f.First}}{{$f.Label}}{{else}}Projects{{end}}" autocomplete="off"{{if not $f.First}} required{{end}}>
+    {{if $f.First}}
+    <label for="route">route</label>
+    <input type="text" id="route" value="{{$f.Route}}" readonly>
+    <p class="hint">New posts start here. It follows the site's path, so only the path setting moves it.</p>
+    {{else}}
+    <label for="route">route</label>
+    <input type="text" id="route" name="route" value="{{$f.Route}}" placeholder="/projects" autocomplete="off" required>
+    <p class="hint">Counted from the top of the domain{{if $.BasePath}}, not from <code>{{$.BasePath}}</code>{{end}}. With <code>/projects</code>, each post is at <code>/projects/&lt;slug&gt;</code>.{{if $.BasePath}} Your web server has to send the route to ntx, like <code>{{$.BasePath}}</code>.{{end}}</p>
+    {{if not .IsNew}}<p class="hint warn">If you change the route, links to the old one, <code>{{.OldRoute}}</code>, and to its posts stop working.</p>{{end}}
+    {{end}}
+    {{if .IsNew}}
+    <p class="hint">The route shows the list of its posts. Once it has a published one, you can make that its landing page.</p>
+    {{else}}
+    <label for="landing">landing page</label>
+    <select id="landing" name="landing">
+      {{range .Landings}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+    </select>
+    <p class="hint">What <code>{{.OldRoute}}</code> shows: the list of posts, or one published post of this namespace.</p>
+    {{end}}
+    <div class="actions">
+      <button type="submit" class="primary">{{if .IsNew}}add{{else}}save{{end}}</button>
+      {{if not (or .IsNew $f.First)}}<a href="{{$.BasePath}}/admin/namespaces/{{$f.ID}}/delete" class="button danger">delete…</a>{{end}}
+    </div>
+  </form>
+</section>
+{{end}}

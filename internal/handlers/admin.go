@@ -430,12 +430,8 @@ func postFromForm(r *http.Request) *models.Post {
 		Body:  r.FormValue("body"),
 		Tags:  tags,
 	}
-	if v, ok := r.Form["namespace"]; ok {
-		id, err := strconv.ParseInt(v[0], 10, 64)
-		if err != nil {
-			id = -1 // no namespace has it
-		}
-		post.NamespaceID = id
+	if _, ok := r.Form["namespace"]; ok {
+		post.NamespaceID = formID(r, "namespace")
 	}
 	return post
 }
