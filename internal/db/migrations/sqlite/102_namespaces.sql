@@ -14,12 +14,14 @@ CREATE TABLE namespaces (
 
 ALTER TABLE sites ADD COLUMN posts_name TEXT NOT NULL DEFAULT '';
 
-ALTER TABLE posts ADD COLUMN namespace_id INTEGER REFERENCES namespaces(id) ON DELETE SET NULL;
+-- No ON DELETE: ntx moves the posts before it deletes a namespace, and a
+-- namespace that still has some must not be deletable.
+ALTER TABLE posts ADD COLUMN namespace_id INTEGER REFERENCES namespaces(id);
 -- The post its namespace's route shows instead of the list.
 ALTER TABLE posts ADD COLUMN is_landing BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE UNIQUE INDEX posts_one_landing ON posts(site_id, COALESCE(namespace_id, 0)) WHERE is_landing;
 
-ALTER TABLE post_revisions ADD COLUMN namespace_id INTEGER REFERENCES namespaces(id) ON DELETE SET NULL;
+ALTER TABLE post_revisions ADD COLUMN namespace_id INTEGER REFERENCES namespaces(id);
 
 -- +goose Down
 ALTER TABLE post_revisions DROP COLUMN namespace_id;

@@ -345,3 +345,33 @@ func TestAllSlugIsFree(t *testing.T) {
 		t.Errorf("a namespace can be at /projects/%s: %v", AllSlug, err)
 	}
 }
+
+// Deleting a site takes its namespaces and their landing pages with it, in
+// whatever order the database gets to them.
+func TestDeleteSiteWithNamespaces(t *testing.T) {
+	f := newNamespaces(t)
+	for _, ns := range []int64{0, f.projects, f.talks} {
+		f.setLanding(t, f.post(t, ns, "landing-"+string(rune('a'+ns))).ID)
+	}
+	if err := f.sites.Delete(f.a.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"namespaces", "posts"} {
+		var n int64
+		if err := f.db.Table(table).Where("site_id = ?", f.a.ID).Count(&n).Error; err != nil || n != 0 {
+			t.Errorf("%d rows left in %s (%v)", n, table, err)
+		}
+	}
+}
+
+// A namespace can't be deleted from under its posts, whoever tries.
+func TestNamespaceWithPostsStays(t *testing.T) {
+	f := newNamespaces(t)
+	f.post(t, f.projects, "ntx")
+	if err := f.db.Exec("DELETE FROM namespaces WHERE id = ?", f.projects).Error; err == nil {
+		t.Error("the namespace was deleted with a post in it")
+	}
+	if err := f.db.Exec("DELETE FROM namespaces WHERE id = ?", f.talks).Error; err != nil {
+		t.Errorf("an empty one: %v", err)
+	}
+}
