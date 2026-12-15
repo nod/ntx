@@ -66,8 +66,9 @@ func TestRegistryReturnsCopies(t *testing.T) {
 	got := reg.ByHost("a.example.com")
 	got.Name = "mutated"
 	got.Sections = append(got.Sections, models.Section{Slug: "x"})
+	got.Namespaces[0].Name = "mutated"
 	again := reg.ByHost("a.example.com")
-	if again.Name == "mutated" || len(again.Sections) != 0 {
+	if again.Name == "mutated" || len(again.Sections) != 0 || again.Namespaces[0].Name == "mutated" {
 		t.Error("callers must not be able to change the registry's copy")
 	}
 }

@@ -23,7 +23,8 @@ func New(store *models.SiteStore) (*Registry, error) {
 	return r, r.Reload()
 }
 
-// Reload re-reads every site. Call it after any write to sites or sections.
+// Reload re-reads every site. Call it after any write to sites, sections or
+// namespaces.
 func (r *Registry) Reload() error {
 	sites, err := r.store.List()
 	if err != nil {
@@ -44,6 +45,7 @@ func (r *Registry) Reload() error {
 // copySite returns a copy that callers can't use to change the registry,
 // down to the vars of every section and page.
 func copySite(s models.Site) *models.Site {
+	s.Namespaces = append([]models.Namespace(nil), s.Namespaces...)
 	s.Sections = append([]models.Section(nil), s.Sections...)
 	for i := range s.Sections {
 		sec := &s.Sections[i]

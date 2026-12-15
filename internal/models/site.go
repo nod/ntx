@@ -30,11 +30,14 @@ type Site struct {
 	// secret itself never leaves the store except through ProviderSecret.
 	ProviderSecretSet bool
 	Sections          []Section
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
+	// Namespaces are where the site's posts can be. The first is always
+	// there, at PostsRoute; the rest follow by name.
+	Namespaces []Namespace
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
-// Section is a URL namespace (/<slug>/<page>) backed by theme templates.
+// Section is a group of pages (/<slug>/<page>) backed by theme templates.
 type Section struct {
 	Slug  string         `json:"slug"`
 	Title string         `json:"title,omitempty"`
@@ -67,6 +70,7 @@ type dbSite struct {
 	Description      string
 	AboutSlug        string
 	Theme            string
+	PostsName        string // the first namespace's name
 	ProviderType     string
 	ProviderClientID string
 	ProviderDomain   string
@@ -105,8 +109,8 @@ type SiteStore struct{ db *gorm.DB }
 
 func NewSiteStore(db *gorm.DB) *SiteStore { return &SiteStore{db: db} }
 
-// List returns every site ordered by key, with sections and pages loaded in
-// position order.
+// List returns every site ordered by key, with namespaces, and sections and
+// pages in position order.
 func (s *SiteStore) List() ([]Site, error) {
 	var rows []dbSite
 	if err := s.db.Order("key").Find(&rows).Error; err != nil {
@@ -138,6 +142,11 @@ func (s *SiteStore) List() ([]Site, error) {
 		secsBySite[r.SiteID] = append(secsBySite[r.SiteID], Section{Slug: r.Slug, Title: r.Title, Vars: vars, Pages: pagesBySection[r.ID]})
 	}
 
+	namespaces, err := namespacesBySite(s.db)
+	if err != nil {
+		return nil, err
+	}
+
 	sites := make([]Site, len(rows))
 	for i, r := range rows {
 		sites[i] = Site{
@@ -145,7 +154,8 @@ func (s *SiteStore) List() ([]Site, error) {
 			Description: r.Description, AboutSlug: r.AboutSlug, Theme: r.Theme,
 			ProviderType: r.ProviderType, ProviderClientID: r.ProviderClientID, ProviderDomain: r.ProviderDomain,
 			ProviderSecretSet: len(r.ProviderClientSecretEnc) > 0,
-			Sections:          secsBySite[int64(r.ID)], CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+			Sections:          secsBySite[int64(r.ID)], Namespaces: siteNamespaces(&r, namespaces[int64(r.ID)]),
+			CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		}
 	}
 	return sites, nil

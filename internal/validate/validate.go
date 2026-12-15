@@ -64,16 +64,29 @@ func Path(p string) error {
 	if p == "" {
 		return nil
 	}
+	return urlPath("path", p, "/posts")
+}
+
+// Route validates a namespace's route. The rules are a site path's, except
+// that there must be one.
+func Route(r string) error {
+	if r == "" {
+		return fmt.Errorf("route must be set, e.g. \"/projects\"")
+	}
+	return urlPath("route", r, "/projects")
+}
+
+func urlPath(what, p, example string) error {
 	rest, ok := strings.CutPrefix(p, "/")
 	segs := strings.Split(rest, "/")
 	for _, seg := range segs {
 		ok = ok && segmentRe.MatchString(seg)
 	}
 	if !ok {
-		return fmt.Errorf("path %q must look like \"/posts\": after each slash, a letter or digit, then letters, digits, '.', '-' or '_'", p)
+		return fmt.Errorf("%s %q must look like %q: after each slash, a letter or digit, then letters, digits, '.', '-' or '_'", what, p, example)
 	}
 	if slices.Contains(segs, "admin") {
-		return fmt.Errorf("path %q can't contain \"admin\": that's where ntx's own admin pages are", p)
+		return fmt.Errorf("%s %q can't contain \"admin\": that's where ntx's own admin pages are", what, p)
 	}
 	return nil
 }

@@ -130,7 +130,71 @@ func TestOnePendingInvitePerSiteEmail(t *testing.T) {
 // A database from before sites had a path upgrades in place, with every
 // site at the root.
 func TestUpgradeAddsSitePath(t *testing.T) {
-	dsn, driver, source := "", "sqlite", filepath.Join(t.TempDir(), "v100.db")
+	raw, open := databaseAt(t, 100)
+	if _, err := raw.Exec("INSERT INTO sites (key, hostname, name, theme, created_at, updated_at) VALUES ('a', 'a.example.com', 'A', 'default', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"); err != nil {
+		t.Fatal(err)
+	}
+	path := "unset"
+	if err := open().Raw("SELECT path FROM sites WHERE key = 'a'").Scan(&path).Error; err != nil {
+		t.Fatal(err)
+	}
+	if path != "" {
+		t.Errorf("an existing site's path = %q, want empty", path)
+	}
+}
+
+// Posts and pending changes from before namespaces are in the first one.
+func TestUpgradeAddsNamespaces(t *testing.T) {
+	raw, open := databaseAt(t, 101)
+	for _, q := range []string{
+		"INSERT INTO sites (id, key, hostname, name, theme, created_at, updated_at) VALUES (1, 'a', 'a.example.com', 'A', 'default', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+		"INSERT INTO posts (id, site_id, slug, title, body, published, created_at, updated_at, content_updated_at) VALUES (1, 1, 'p', 'P', '.', TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+		"INSERT INTO post_revisions (post_id, title, body, base_updated_at, created_at, updated_at) VALUES (1, 'P', '.', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+	} {
+		if _, err := raw.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := open()
+	for q, want := range map[string]int{
+		"SELECT COUNT(*) FROM sites WHERE posts_name = ''":                             1,
+		"SELECT COUNT(*) FROM posts WHERE namespace_id IS NULL AND is_landing = FALSE": 1,
+		"SELECT COUNT(*) FROM post_revisions WHERE namespace_id IS NULL":               1,
+		"SELECT COUNT(*) FROM namespaces":                                              0,
+	} {
+		var n int
+		if err := d.Raw(q).Scan(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		if n != want {
+			t.Errorf("%s = %d, want %d", q, n, want)
+		}
+	}
+}
+
+// Every migration can be undone: nothing in ntx does it, but someone
+// going back a release by hand would.
+func TestMigrationsGoDown(t *testing.T) {
+	raw, open := databaseAt(t, 101)
+	open()
+	dialect, dir := goose.DialectSQLite3, "migrations/sqlite"
+	if os.Getenv(dbtest.EnvDSN) != "" {
+		dialect, dir = goose.DialectPostgres, "migrations/postgres"
+	}
+	p, err := goose.NewProvider(dialect, raw, os.DirFS(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.DownTo(context.Background(), 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// databaseAt creates a database as a release with the given schema version
+// left it. open then opens it with this one.
+func databaseAt(t *testing.T, version int64) (raw *sql.DB, open func() *gorm.DB) {
+	t.Helper()
+	dsn, driver, source := "", "sqlite", filepath.Join(t.TempDir(), "old.db")
 	dialect, dir := goose.DialectSQLite3, "migrations/sqlite"
 	if os.Getenv(dbtest.EnvDSN) != "" {
 		source = dbtest.Schema(t)
@@ -142,29 +206,24 @@ func TestUpgradeAddsSitePath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer raw.Close()
+	t.Cleanup(func() { raw.Close() })
 	old, err := goose.NewProvider(dialect, raw, os.DirFS(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := old.UpTo(context.Background(), 100); err != nil {
+	if _, err := old.UpTo(context.Background(), version); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := raw.Exec("INSERT INTO sites (key, hostname, name, theme, created_at, updated_at) VALUES ('a', 'a.example.com', 'A', 'default', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"); err != nil {
-		t.Fatal(err)
-	}
-
-	d, err := db.Open(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, _ := d.DB()
-	defer s.Close()
-	path := "unset"
-	if err := d.Raw("SELECT path FROM sites WHERE key = 'a'").Scan(&path).Error; err != nil {
-		t.Fatal(err)
-	}
-	if path != "" {
-		t.Errorf("an existing site's path = %q, want empty", path)
+	return raw, func() *gorm.DB {
+		t.Helper()
+		d, err := db.Open(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			s, _ := d.DB()
+			s.Close()
+		})
+		return d
 	}
 }
