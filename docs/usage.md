@@ -109,7 +109,7 @@ a membership on that site. A Google or Auth0 login on its own grants nothing.
 |---|---|---|
 | root | everywhere | everything; password in config, can't be changed or deleted from the web |
 | platform admin | the site they sign in on, plus the platform views | everything root can, except change root |
-| site admin | one site | posts (anyone's), members, settings |
+| site admin | one site | posts (anyone's), [namespaces](#namespaces), members, settings |
 | contributor | one site | their own posts; publishing only with **can publish** |
 
 - **Contributors without can publish** write drafts and edit or delete their own
@@ -134,13 +134,13 @@ Site admins see a **pending changes** badge on the post in **posts**, and a
 **review** link to a page showing the current post and the pending changes side
 by side:
 
-- **Publish changes** copies the pending title, body and tags onto the post. It
-  doesn't publish or unpublish it: an unpublished post gets the new content and
-  stays unpublished.
+- **Publish changes** copies the pending title, body, tags and
+  [namespace](#namespaces) onto the post. It doesn't publish or unpublish it: an
+  unpublished post gets the new content and stays unpublished.
 - **Discard** throws the pending changes away.
 
-If someone edited the post's title, body or tags after the contributor started
-editing, the page warns that publishing will overwrite those edits (publishing,
+If someone edited the post's title, body or tags, or moved it to another
+namespace, after the contributor started editing, the page warns that publishing will overwrite those edits (publishing,
 unpublishing or renaming the slug doesn't count), and the button becomes
 **publish anyway**. If the contributor saves again while you have the page open,
 or someone edits the post again, publishing stops and shows you the newer
@@ -234,7 +234,9 @@ path `/posts` on `example.com`:
 | `https://example.com/posts/static/...`, `/posts/media/...` | the theme's static files, uploaded images |
 | `https://example.com/posts/admin/login` | sign-in; the whole admin is under `/posts/admin` |
 
-Anything outside the path that still reaches ntx is a 404. A path can have more
+Posts can also be at routes next to the path, such as `/projects`: see
+[Namespaces](#namespaces). Anything else outside the path that still reaches ntx
+is a 404. A path can have more
 than one segment (`/notes/daily`), each of letters, digits, `.`, `-` and `_`,
 starting with a letter or digit. No segment can be `admin`. The site has no home
 page of its own: the theme's `home.html` isn't used.
@@ -253,6 +255,8 @@ full path through, without stripping it; see
   from an earlier release need updating.
 - Links you typed into posts yourself, such as `/blog/other-post`, aren't
   changed. Uploaded images are: they keep working whatever the path is.
+- Only the first [namespace](#namespaces) moves with the path. The others stay at
+  their own routes.
 
 **Post slugs.** Posts sit right next to ntx's own pages, so on a site with a path
 no post can have the slug `admin`, `auth`, `invite`, `media` or `static`. If the
@@ -279,6 +283,10 @@ themes/
       blog/
         index.html           # /blog  (tag filter, post list)
         post.html            # /blog/<slug>
+        landing.html         # optional: a namespace's landing page
+      namespaces/            # optional: one namespace's own templates
+        projects/
+          index.html         # the list at /projects
       sections/              # content sections (see below)
         projects/
           one/
@@ -311,23 +319,57 @@ Every theme template receives:
 | `.SiteURL` | the resolved site's hostname | `"nerdtx.net"` |
 | `.SiteDescription` | the resolved site's description | `"technical projects from deep in texas"` |
 | `.BasePath` | the resolved site's path | `""`, or `"/posts"` |
-| `.BlogPath` | where the post list is | `"/blog"`, or `"/posts"` |
+| `.BlogPath` | the first [namespace](#namespaces)'s route | `"/blog"`, or `"/posts"` |
+| `.Namespaces` | every namespace, the first one first | each has `.Name`, `.Path` and `.First` |
 
-Page-specific fields are merged in alongside these: the post list gets `.Posts`,
-`.AllTags` and `.ActiveTag`; a post gets `.Post` and `.Rendered`.
-`.AllTags` lists only tags on published posts.
+Page-specific fields are merged in alongside these:
 
-Start every link with one of the two paths, and the theme works for a site at the
-root and for one [under a path](#serving-a-site-under-a-path):
+| Page | Fields |
+|---|---|
+| list of posts | `.Namespace`, `.Posts`, `.AllTags`, `.ActiveTag`, `.ListPath` |
+| post | `.Namespace`, `.Post`, `.Rendered` |
+| landing page | all of the above; `.Posts` is the namespace's other posts |
+
+- `.Namespace` is the one being shown, with the same fields as in `.Namespaces`. Its
+  `.Path` is the route (`"/projects"`). Its `.Name` is empty for a first namespace
+  nobody has named, so the theme can use its own word: `{{or .Namespace.Name "blog"}}`.
+- `.ListPath` is where the namespace's full list is. That's the route, or
+  `/projects/_all` when a landing page has the route.
+- `.AllTags` lists only tags on published posts in the namespace, without its landing
+  page's.
+- `base.html` is used for every page, and the home page and section pages have no
+  `.Namespace`. There, write `{{with .Namespace}}...{{end}}`.
+
+Start every link with one of these paths, and the theme works for a site at the
+root, for one [under a path](#serving-a-site-under-a-path), and for every namespace:
 
 ```html
 <link rel="stylesheet" href="{{.BasePath}}/static/css/main.css">
 <a href="{{or .BasePath "/"}}">{{.SiteName}}</a>
-<a href="{{.BlogPath}}">blog</a> <a href="{{.BasePath}}/about">about</a>
-{{range .Posts}}<a href="{{$.BlogPath}}/{{.Slug}}">{{.Title}}</a>{{end}}
+{{range .Namespaces}}<a href="{{.Path}}">{{or .Name "blog"}}</a>{{end}}
+<a href="{{.BasePath}}/about">about</a>
+
+<!-- in a list or post template -->
+<a href="{{.ListPath}}">all</a>
+{{range .AllTags}}<a href="{{$.Namespace.Path}}?tag={{.}}">{{.}}</a>{{end}}
+{{range .Posts}}<a href="{{$.Namespace.Path}}/{{.Slug}}">{{.Title}}</a>{{end}}
 ```
 
-A theme that writes `/blog` or `/static/...` itself works only at the root.
+A theme that writes `/blog` or `/static/...` itself works only at the root. One
+that uses `.BlogPath` in its list and post templates, like the shipped themes
+before namespaces, is fine on a site with one namespace. With more, its links to
+posts still arrive, by a redirect, but its tag links go to the first namespace.
+
+### Templates for one namespace
+
+`blog/index.html` and `blog/post.html` show every namespace. To make one look
+different, give it its own in `namespaces/<route>/`: for a namespace at `/projects`,
+`namespaces/projects/index.html` is its list. `post.html` and `landing.html` work the
+same way, and whichever is missing comes from `blog/`. The folder is named after the
+route, so rename it if you change the route.
+
+A landing page uses `landing.html`. A theme without one shows it like any other post,
+with `post.html`.
 
 ### Replacing the logo
 
@@ -340,11 +382,64 @@ Posts are written in Markdown (CommonMark + GitHub Flavored Markdown). Raw HTML
 in post bodies is stripped for safety. Sign in on a site's hostname and use
 **posts**; each site's admin shows only its own posts.
 
-If someone else changes a post's title, body or tags while you have it open
+If someone else changes a post's title, body, tags or namespace while you have it open
 (another editor, or pending changes being published), your save is refused
 instead of silently replacing their work. The editor comes back with your
 version and nothing saved; saving again from that page replaces their changes
 with yours.
+
+## Namespaces
+
+A namespace is a place for posts, with a name and an address of its own: Projects,
+at `/projects`, has a list of its posts there, and each of them at
+`/projects/<slug>`. Every site starts with one, where its posts have always been:
+at `/blog`, or at the [path](#serving-a-site-under-a-path) of a site that has one.
+A site that never adds another has nothing to do.
+
+Site admins manage them under **namespaces**:
+
+- **Name.** Shown in the admin and by the theme, in its menu and over the list.
+- **Route.** Counted from the top of the domain, so on a site under `/posts` it's still
+  `/projects`, not `/posts/projects`. The rules are the same as for a path, and
+  nothing else can have the address: if another namespace, a section, a post or
+  one of ntx's own pages does, the form says which. The same goes for a section, a
+  post or a path you add later.
+- **Landing page.** What the route shows: the list of posts, or one published post
+  of the namespace.
+
+The first namespace is where new posts start. It can have a name and a landing page,
+but its route follows the site's path, and it can't be deleted.
+
+**Before you change a route,** know that links to the old one, and to every post under
+it, stop working. On a shared hostname, the other web server has to send the new
+route to ntx as well; see
+[Sharing a hostname](#sharing-a-hostname-with-another-server).
+
+**Deleting a namespace** asks which one its posts should go to. Pending changes that
+would have moved a post there go to the same place.
+
+### Moving a post
+
+With several namespaces, the post editor has a **namespace** dropdown. Picking another
+moves the post when you save. Slugs are unique across the site, so the old address
+redirects to the new one for as long as the old namespace is there. A move is an edit
+like any other: from a contributor without **can publish**, on a post that has been
+published, it [waits for review](#pending-changes).
+
+### Landing pages
+
+With a landing page at `/projects`:
+
+| URL | What it is |
+|---|---|
+| `/projects` | the landing page |
+| `/projects?tag=go` | the list of posts with that tag |
+| `/projects/_all` | the list of all posts |
+| `/projects/<its slug>` | redirects to `/projects` |
+
+The landing page isn't in the namespace's list of posts. If it's unpublished, deleted
+or moved, the route shows the list again; its editor says so. Publishing it again
+doesn't bring it back: pick it under **namespaces**.
 
 ## Images
 
@@ -415,8 +510,9 @@ media_s3_path_style      = true
 
 ## Content sections
 
-Sections are URL namespaces backed by theme templates. Each section maps a slug
-to a set of named pages; there is no index route. Edit a site's sections under
+Sections are groups of pages backed by theme templates. Each section maps a slug
+to a set of named pages; there is no index route. (For a group of posts, with a
+list of them, use a [namespace](#namespaces).) Edit a site's sections under
 **settings**, as a JSON list:
 
 ```json
@@ -442,7 +538,8 @@ Section and page slugs must each be a single path segment (letters, digits,
 `invite` and `media` are reserved for built-in routes. On a site
 [under a path](#serving-a-site-under-a-path), section pages are under it too:
 `/posts/projects/one`. A save with invalid JSON or an invalid
-slug is rejected and changes nothing. A page whose template is missing from the
+slug is rejected and changes nothing, and so is a section at the route of a
+[namespace](#namespaces). A page whose template is missing from the
 theme 404s.
 
 Section pages receive:
@@ -473,6 +570,8 @@ subdirectory named after its key:
 | `/` | `out/<key>/index.html` |
 | `/blog` | `out/<key>/blog/index.html` |
 | `/blog/<slug>` | `out/<key>/blog/<slug>/index.html` |
+| `/projects`, `/projects/<slug>` (another [namespace](#namespaces)) | `out/<key>/projects/index.html`, `out/<key>/projects/<slug>/index.html` |
+| `/projects/_all` (if it has a landing page) | `out/<key>/projects/_all/index.html` |
 | `/<section>/<page>` | `out/<key>/<section>/<page>/index.html` |
 | `static/**` | `out/<key>/static/**` (copied verbatim) |
 | `/media/<name>` | `out/<key>/media/<name>` (every image the site has uploaded) |
@@ -494,8 +593,14 @@ the hostname's root, so everything is in a folder named after the path:
 | `/posts/<section>/<page>` | `out/<key>/posts/<section>/<page>/index.html` |
 | `/posts/static/**`, `/posts/media/<name>` | `out/<key>/posts/static/**`, `out/<key>/posts/media/<name>` |
 
+Its other namespaces are next to that folder, at their own routes:
+`out/<key>/projects/`.
+
 `generate` doesn't delete files from earlier runs, so start with an empty output
-folder after changing a site's path.
+folder after changing a site's path, or a namespace's route or landing page.
+
+Some hosts skip folders whose name starts with `_`. GitHub Pages does unless the tree
+has a file called `.nojekyll` at its top; without it, `/projects/_all` is missing.
 
 Admin routes are not generated. The `/about` redirect belongs in your web server config, not the static output.
 
@@ -503,7 +608,7 @@ Section pages whose templates don't exist are warned and skipped — the rest of
 
 ### Blog tag filtering
 
-Tag filter links (`?tag=X`) in the blog index won't work in a static deploy without JavaScript or pre-generating one page per tag. For now, `generate` produces only the unfiltered blog index. If you need per-tag pages, either handle them client-side or avoid tag filter links in your static template.
+Tag filter links (`?tag=X`) in a list of posts won't work in a static deploy without JavaScript or pre-generating one page per tag. For now, `generate` produces only the unfiltered lists. If you need per-tag pages, either handle them client-side or avoid tag filter links in your static template.
 
 ### Static nginx config
 
@@ -582,22 +687,16 @@ server {
 
 ### Sharing a hostname with another server
 
-For a site [served under a path](#serving-a-site-under-a-path), send ntx that path
-and nothing else:
+For a site [served under a path](#serving-a-site-under-a-path), send ntx that path,
+the route of every other [namespace](#namespaces), and nothing else:
 
 ```nginx
 server {
     listen 443 ssl;
     server_name example.com;
 
-    # ntx: the site's path is /posts
-    location = /posts {
-        proxy_pass http://127.0.0.1:8080;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-    }
-    location /posts/ {
+    # ntx: the site's path is /posts, and it has a namespace at /projects
+    location ~ ^/(posts|projects)(/|$) {
         client_max_body_size 21m;   # media_max_upload_mb + room for the form
         proxy_pass http://127.0.0.1:8080;
         proxy_set_header Host $host;
@@ -613,11 +712,14 @@ server {
 }
 ```
 
+- **List every route.** A namespace you add in ntx is a 404 from the other server until
+  its route is here too. For one namespace, it's `^/posts(/|$)`.
+- **Keep the `(/|$)`.** Without it, ntx also gets `/postscript` and anything else starting
+  with those letters.
+- **Put it above other `location ~` blocks.** nginx uses the first one that matches, so a
+  rule for `\.(jpg|png)$`, say, would otherwise take ntx's images.
 - **Don't strip the path.** ntx expects to see `/posts/my-post`, not `/my-post`.
-  Write `proxy_pass http://127.0.0.1:8080;` with nothing after the port: a trailing
-  slash there makes nginx cut `/posts/` off, and every page is then a 404.
-- **Use both locations.** `location /posts` on its own would also send ntx
-  `/postscript` and anything else starting with those letters.
+  Write `proxy_pass http://127.0.0.1:8080;` with nothing after the port.
 
 ### File locations (recommended)
 
