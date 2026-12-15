@@ -22,10 +22,10 @@ go 1.26.4
 ```
 main.go                        # CLI entrypoint (cobra); openApp wires everything for serve/generate
 internal/
-  validate/validate.go         # naming rules: Key, Hostname, Segment, SectionSlug, ReservedSectionSlugs
+  validate/validate.go         # naming rules: Key, Hostname, Path, Segment, SectionSlug, ReservedSectionSlugs, ReservedPostSlugs
   config/config.go             # server-only Config; rejects legacy [[site]]-era keys
   db/db.go                     # SQLite/Postgres open, goose migrations, legacy-schema refusal
-  db/migrations/{sqlite,postgres}/100_initial.sql   # the whole schema
+  db/migrations/{sqlite,postgres}/   # 100_initial.sql, then one file per schema change
   db/dbtest/dbtest.go          # tests' database: in-memory SQLite, or a fresh Postgres schema
   models/site.go               # SiteStore: sites + sections CRUD with validation; ValidationError
   models/user.go               # UserStore: root bootstrap, people by email, edits (root-guarded)
@@ -49,7 +49,7 @@ internal/
   sitereg/registry.go          # in-memory hostname → site map, reloaded after site writes
   sitectx/sitectx.go           # request context: resolved *models.Site, or the platform-host flag
   handlers/handler.go          # Deps, Handler, TemplateCache (per theme), serve, render, Require*
-  handlers/routes.go           # Mount: the route table
+  handlers/routes.go           # Mount: the route tables (at the root, under a path), basePath
   handlers/{home,blog,section,admin,settings,platform,generate}.go
   handlers/signin.go           # /auth/start, /auth/callback, /invite/{token}
   handlers/members.go          # /admin/members, /admin/invites
@@ -91,9 +91,9 @@ Every `media_*` key has a `SetDefault`, which is what lets `AutomaticEnv` reach 
 
 ## Data model
 
-One goose migration per dialect, `100_initial.sql`. It holds every table the full design needs: `users`, `identities`, `sites`, `memberships`, `invites`, `sessions`, `posts`, `post_revisions`, `tags`, `post_tags`, `sections` and `section_pages`. `db.Open` returns `ErrLegacySchema` for a database that recorded any goose version below 100: there is no upgrade path. SQLite turns foreign keys on through the DSN (`_pragma=foreign_keys(1)`), and deletes cascade: deleting a site removes its posts, tags, sections and sessions.
+Goose migrations, one set per dialect with the same version numbers. `100_initial.sql` creates every table: `users`, `identities`, `sites`, `memberships`, `invites`, `sessions`, `posts`, `post_revisions`, `tags`, `post_tags`, `sections` and `section_pages`. `101_site_path.sql` adds `sites.path`. Deployed databases have these applied, so never edit one: a schema change is a new file in both folders. `db.Open` returns `ErrLegacySchema` for a database that recorded any goose version below 100: there is no upgrade path. SQLite turns foreign keys on through the DSN (`_pragma=foreign_keys(1)`), and deletes cascade: deleting a site removes its posts, tags, sections and sessions.
 
-- **Sites** (`models.Site`): `Key` is immutable after creation and names the generate output folder. `Hostname` is lowercase, unique, and never equal to `platform_hostname`. Changing it deletes the site's sessions. `Theme` is a theme name. Sections and pages are stored in their own tables with `vars` as JSON objects; `SiteStore.SetSections` validates the whole set before writing, so a rejected set changes nothing. The settings page saves through `SiteStore.SaveSettings`, which writes the site's fields and its sections in one transaction (either refused, neither changes), and rejects any text after the sections JSON list.
+- **Sites** (`models.Site`): `Key` is immutable after creation and names the generate output folder. `Hostname` is lowercase, unique, and never equal to `platform_hostname`. `Path` is where on the hostname the site is served: `""` for the root, or `/posts` (see [Serving under a path](#serving-under-a-path)). Changing either deletes the site's sessions. `Theme` is a theme name. Sections and pages are stored in their own tables with `vars` as JSON objects; `SiteStore.SetSections` validates the whole set before writing, so a rejected set changes nothing. The settings page saves through `SiteStore.SaveSettings`, which writes the site's fields and its sections in one transaction (either refused, neither changes), and rejects any text after the sections JSON list.
 - **Users** (`models.User`): root (created by `EnsureRoot`; NULL email; a partial unique index allows one `is_root` row) and people, keyed by lowercase email. Every store write that would give root an email, identity, membership or name, or change or delete it, returns `ErrRootProtected`. Emails go through `models.NormalizeEmail`.
 - **Memberships**: one per (user, site), role `admin` or `contributor`, plus `can_publish` (meaningful for contributors only).
 - **Identities**: (configured issuer, subject) → user. `Link` refuses a second subject from the same issuer for one user (`ErrIdentityConflict`, the reassigned-account guard).
@@ -114,7 +114,7 @@ Middleware, outermost first:
 4. `resolveHost`: a site from `sitereg.Registry.ByHost`, otherwise the platform flag if the host equals `platform_hostname`, otherwise a bare 404.
 5. `auth.Manager.Middleware`: attaches an `*auth.Actor` if the cookie's session is valid **for this host**. It never redirects.
 
-Then `(*handlers.Handler).Mount` registers the routes (`internal/handlers/routes.go`):
+Then `(*handlers.Handler).Mount` routes it (`internal/handlers/routes.go`). This is the table for a site at the root; [a site with a path](#serving-under-a-path) has the same one below its path, except for posts:
 
 | Route | Notes |
 |---|---|
@@ -129,9 +129,26 @@ Then `(*handlers.Handler).Mount` registers the routes (`internal/handlers/routes
 | `/admin/members...`, `/admin/invites/...`, `/admin/settings` | `RequireSiteAdmin`: needs a site, otherwise 404 (e.g. on the platform host) |
 | `/admin/platform/sites...`, `/admin/platform/users...` | `RequirePlatform`: root and platform admins, on any host they're signed in on |
 
-Each handler that needs a site goes through `h.serve(w, r, func(w, r, site *models.Site))`, the single place an unresolved site becomes a 404. Theme templates render through `h.render(w, site, name, data)`, which merges `SiteName`, `SiteURL` (the hostname) and `SiteDescription`. Admin pages render through `h.admin(w, r, page, data)`, which adds `Actor`, `Site` and `Error` and uses `adminui`.
+Each handler that needs a site goes through `h.serve(w, r, func(w, r, site *models.Site))`, the single place an unresolved site becomes a 404. Theme templates render through `h.render(w, site, name, data)`, which merges `SiteName`, `SiteURL` (the hostname), `SiteDescription`, `BasePath` and `BlogPath`. Admin pages render through `h.admin(w, r, page, data)`, which adds `Actor`, `Site`, `BasePath` and `Error` and uses `adminui`.
 
 After any write to sites or sections, call `Registry.Reload()`. ntx is single-instance, so the in-memory registry is the cache.
+
+### Serving under a path
+
+The design is `docs/superpowers/specs/2026-12-15-serving-path-design.md`. `Site.Path` is `""` or a path like `/posts`, tidied by `models.NormalizePath` and checked by `validate.Path`.
+
+- **Routing.** `Mount` builds two tables with `h.routes(underPath)`. They differ only in posts: `/`, `/blog` and `/blog/{slug}` at the root; `/` (the list) and `/{slug}` under a path. `cutBase` takes the path off the request before routing, so route patterns and `r.URL.Path` in handlers never include it. Outside the path is `http.NotFound`. `/posts` and `/posts/` both serve the list; don't redirect between them (nginx may do the opposite, and it would loop).
+- **Every URL ntx hands out starts with the base path.** Never write a bare `"/admin/..."` into a response:
+  - redirects: `h.redirect(w, r, "/admin/posts")`, which adds it; `h.message`'s link too;
+  - admin templates: `{{$.BasePath}}/admin/...`;
+  - themes: `{{$.BasePath}}/...`, and `{{$.BlogPath}}` for posts;
+  - absolute URLs (callback, invite): `h.externalURL`;
+  - cookies: `ntx_session` has `Path=<path>` (`/` at the root), `ntx_oauth` has `<path>/auth`.
+
+  After a write that may change the path of the site the request is on, use `h.withFreshSite(r)` first. `TestAdminLinksStayUnderPath` crawls the admin and fails on a link that forgets.
+- **Reserved post slugs.** Under a path, posts sit next to ntx's own first segments, so `validate.ReservedPostSlugs` are refused as slugs, when a post is written (`PostStore.checkSlug`) and when a site update would hide an existing post (`refuseHiddenPosts`). `about` is reserved only if the about slug is something else; otherwise `/posts/about` is that post, served by `About` directly. `updateSite` locks the site row `FOR UPDATE` before it looks at posts, and `checkSlug` reads the site under a key-share lock, so neither can miss the other.
+- **Images** are stored in bodies as `/media/<name>` whatever the path. `renderMarkdown(src, basePath)` adds the path to image and link destinations that match `media.NameRe`, and to nothing else.
+- **The request log** redacts `/invite/<token>` and drops the query of `/auth/callback` and `/auth/start` under any path, including ones no site has (an old invite link's token still works at the new URL).
 
 ## Images (`internal/media`, `internal/handlers/media.go`)
 
@@ -147,7 +164,7 @@ The design is `docs/superpowers/specs/2026-11-30-image-uploads-design.md`.
 
 - **Root sign-in.** `POST /admin/login` takes username `root` and checks the password against `RootPasswordHash` from config.
 - **Rate limiting.** The `Limiter` counts **failures only**: 5 per 15 minutes per `clientip.IP`, shared across all hosts.
-- **Sessions.** `Manager.Login(w, user, siteID)` issues a session bound to the current host. The cookie is `ntx_session`: HttpOnly, `SameSite=Strict`, `Secure` unless dev, no Domain.
+- **Sessions.** `Manager.Login(w, user, siteID)` issues a session bound to the current host. The cookie is `ntx_session`: HttpOnly, `SameSite=Strict`, `Secure` unless dev, no Domain, `Path` limited to the site's path.
 - **Session validity.** A session is valid only if:
   - its `SiteID` matches the resolved site (or is nil on the platform host);
   - the user still exists;
@@ -155,7 +172,7 @@ The design is `docs/superpowers/specs/2026-11-30-image-uploads-design.md`.
 
   - for everyone else, a non-nil site and a **current membership** on it (platform admins included), attached as `Actor.Membership`. User, flag and membership are re-read every request, so revocations are immediate.
 - **`Actor`.** `IsRoot()` and `IsPlatform()` are nil-safe. Every other permission is an `authz` function.
-- **SSO.** `/auth/start` (GET, or POST from an invite page; the invite token is read only from the POST body, and the request log drops this path's query) sets the signed `ntx_oauth` cookie (state, nonce, PKCE verifier, site ID, invite; 10 min, `SameSite=Lax`, `Path=/auth`) and redirects to the provider. `/auth/callback` checks the cookie's site and state, exchanges the code, verifies the ID token and `email_verified`, then `people.SignIn`, then `Auth.Login`, and ends on an interstitial page (meta refresh) because the session cookie is `SameSite=Strict`. The callback URL is `https://<hostname>/auth/callback` (dev: request scheme and port). Tests use `sso/ssotest` and `Deps.IssuerFor`.
+- **SSO.** `/auth/start` (GET, or POST from an invite page; the invite token is read only from the POST body, and the request log drops this path's query) sets the signed `ntx_oauth` cookie (state, nonce, PKCE verifier, site ID, invite; 10 min, `SameSite=Lax`, `Path=<site path>/auth`) and redirects to the provider. `/auth/callback` checks the cookie's site and state, exchanges the code, verifies the ID token and `email_verified`, then `people.SignIn`, then `Auth.Login`, and ends on an interstitial page (meta refresh) because the session cookie is `SameSite=Strict`. The callback URL is `https://<hostname><site path>/auth/callback` (dev: request scheme and port). Tests use `sso/ssotest` and `Deps.IssuerFor`.
 
 ### Authorization
 
@@ -167,7 +184,7 @@ A theme is `themes_path/<name>/templates/` plus `themes_path/<name>/static/`. Na
 
 Theme layout:
 - `base.html` must exist; every page is parsed with it.
-- `home.html`, `blog/index.html` and `blog/post.html`.
+- `home.html` (not used by a site with a path), `blog/index.html` and `blog/post.html`.
 - Section pages live at `sections/{section}/{page}/index.html`. A missing section template is a 404 when served, and is skipped with a warning by generate.
 
 One template function is registered: `join` (wraps `strings.Join`).
@@ -176,8 +193,8 @@ Admin templates live in `internal/adminui/templates/` (embedded) and are **not**
 
 ## Static site generation (`internal/handlers/generate.go`)
 
-`h.Generate(outDir)` walks `Registry.All()` in key order and stops at the first failing site. For each site, under `{outDir}/{key}/`, it writes:
-1. home;
+`h.Generate(outDir)` walks `Registry.All()` in key order and stops at the first failing site. For each site, under `{outDir}/{key}/` (plus the site's path, if it has one: the tree is meant for the hostname's root), it writes:
+1. home, unless the site has a path;
 2. the blog index (published posts, unfiltered);
 3. each published post;
 4. each section page;
@@ -199,7 +216,7 @@ Admin routes and the `/about` redirect are not generated. Tag filtering isn't st
 ## How to add a new public route
 
 1. Add an exported method on `*Handler` whose body is `h.serve(w, r, func(w http.ResponseWriter, r *http.Request, site *models.Site) { ... })`.
-2. Register it in `handlers/routes.go` before the `/{section}/{page}` catch-all. If its first path segment could clash with a section slug, add that segment to `validate.ReservedSectionSlugs`.
+2. Register it in `routes` in `handlers/routes.go` before the `/{section}/{page}` catch-all. Add its first path segment to `validate.ReservedSectionSlugs` and `validate.ReservedPostSlugs`, so no section or post can clash with it. A site with a path may already have a post with that slug, which the new route would hide, so think about upgrades.
 3. Render with `h.render(w, site, "path/to/template.html", data)`.
 
 Don't add a route for content that fits sections; define a section in the site's settings instead.

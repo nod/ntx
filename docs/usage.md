@@ -87,7 +87,7 @@ be changed, deleted or locked out from the browser. To change it, put a new
 
 The request log never shows invite tokens (`/invite/[redacted]`) or the
 provider's code (`/auth/callback` and `/auth/start` are logged without their
-query). An invite is accepted only through the invite page's form, never from
+query), whatever path a site is served under. An invite is accepted only through the invite page's form, never from
 a token in a link to `/auth/start`.
 
 Sign-in failures are rate-limited per client IP (5 per 15 minutes, shared across
@@ -97,8 +97,8 @@ client IP comes from `X-Forwarded-For` only when the proxy is in
 
 The platform views (**sites**) list every site and create, edit and delete
 them. Deleting a site asks you to type its key and permanently removes its
-posts, tags, sections and sessions. Changing a site's hostname signs everyone
-out of it.
+posts, tags, sections and sessions. Changing a site's hostname or path signs
+everyone out of it.
 
 ## People and roles
 
@@ -152,8 +152,9 @@ Root or a platform admin edits the site under **sites** and picks a provider:
 
 - **Google:** in the Google Cloud console, create an OAuth client ID (type
   "Web application"). Add the callback URL shown on the site's page
-  (`https://<hostname>/auth/callback`) as an authorised redirect URI. Enter the
-  client ID and secret.
+  (`https://<hostname>/auth/callback`, or `https://<hostname>/posts/auth/callback`
+  for a site [served under `/posts`](#serving-a-site-under-a-path)) as an
+  authorised redirect URI. Enter the client ID and secret.
 - **Auth0:** create a "Regular Web Application". Add the callback URL to
   *Allowed Callback URLs*. Enter the tenant domain (e.g. `acme.us.auth0.com`),
   the client ID and the client secret.
@@ -210,12 +211,59 @@ A site has:
 |---|---|
 | key | lowercase letters, digits, `-`, `_`; set once at creation; names its `ntx generate` output folder |
 | hostname | bare hostname (no scheme, port or path), unique |
+| path | where on the hostname the site is served, e.g. `/posts`; empty for the root. See [below](#serving-a-site-under-a-path) |
 | name, description | template variables |
 | about slug | `/about` redirects to `/blog/<about slug>`; a post slug (lowercase letters, digits, single hyphens), `about` if empty |
 | theme | one of the folders in `themes_path` |
 
 Posts and tags are scoped per site, so two sites may use the same post slug or
 tag name independently.
+
+### Serving a site under a path
+
+A site normally has its whole hostname. Give it a **path** to make it one part of
+a domain instead, with another web server answering everything else. With the
+path `/posts` on `example.com`:
+
+| URL | What it is |
+|---|---|
+| `https://example.com/posts` | the post list |
+| `https://example.com/posts/my-post` | a post; there's no `/blog` |
+| `https://example.com/posts/about` | the about page |
+| `https://example.com/posts/<section>/<page>` | a section page |
+| `https://example.com/posts/static/...`, `/posts/media/...` | the theme's static files, uploaded images |
+| `https://example.com/posts/admin/login` | sign-in; the whole admin is under `/posts/admin` |
+
+Anything outside the path that still reaches ntx is a 404. A path can have more
+than one segment (`/notes/daily`), each of letters, digits, `.`, `-` and `_`. The
+site has no home page of its own: the theme's `home.html` isn't used.
+
+Root or a platform admin sets the path under **sites**. The proxy must pass the
+full path through, without stripping it; see
+[Sharing a hostname](#sharing-a-hostname-with-another-server) for the nginx setup.
+
+**Before you set, change or remove a path:**
+
+- Everyone is signed out of the site.
+- Register the new callback URL (shown on the site's page) with the sign-in
+  provider, and send outstanding invites a new link: the old URLs stop working.
+- The theme has to build its links from `.BasePath` and `.BlogPath` (see
+  [Template data](#template-data)). The themes shipped with ntx do; copies of them
+  from an earlier release need updating.
+- Links you typed into posts yourself, such as `/blog/other-post`, aren't
+  changed. Uploaded images are: they keep working whatever the path is.
+
+**Post slugs.** Posts sit right next to ntx's own pages, so on a site with a path
+no post can have the slug `admin`, `auth`, `invite`, `media` or `static`. If the
+site already has one, even as a draft, setting the path is refused until you
+change its slug. `about` is fine as long as it's the site's about slug, which
+it is by default: `/posts/about` is then that post. If the about slug names
+another post, `/posts/about` redirects there and `about` is refused as well.
+
+**Cookies.** ntx's cookies are limited to the path, so the other server isn't sent
+them. That isn't a security boundary, though: to a browser, everything on one
+hostname is the same origin, and a script on the other server's pages can act
+on ntx as whoever is signed in. Only share a hostname with something you trust.
 
 ## Themes
 
@@ -261,10 +309,24 @@ Every theme template receives:
 | `.SiteName` | the resolved site's name | `"nerdtx"` |
 | `.SiteURL` | the resolved site's hostname | `"nerdtx.net"` |
 | `.SiteDescription` | the resolved site's description | `"technical projects from deep in texas"` |
+| `.BasePath` | the resolved site's path | `""`, or `"/posts"` |
+| `.BlogPath` | where the post list is | `"/blog"`, or `"/posts"` |
 
-Page-specific fields are merged in alongside these: `/blog` gets `.Posts`,
-`.AllTags` and `.ActiveTag`; `/blog/<slug>` gets `.Post` and `.Rendered`.
+Page-specific fields are merged in alongside these: the post list gets `.Posts`,
+`.AllTags` and `.ActiveTag`; a post gets `.Post` and `.Rendered`.
 `.AllTags` lists only tags on published posts.
+
+Start every link with one of the two paths, and the theme works for a site at the
+root and for one [under a path](#serving-a-site-under-a-path):
+
+```html
+<link rel="stylesheet" href="{{.BasePath}}/static/css/main.css">
+<a href="{{or .BasePath "/"}}">{{.SiteName}}</a>
+<a href="{{.BlogPath}}">blog</a> <a href="{{.BasePath}}/about">about</a>
+{{range .Posts}}<a href="{{$.BlogPath}}/{{.Slug}}">{{.Title}}</a>{{end}}
+```
+
+A theme that writes `/blog` or `/static/...` itself works only at the root.
 
 ### Replacing the logo
 
@@ -313,7 +375,9 @@ reason shows above the body. Saving waits until every upload has finished.
   ones a post no longer uses stay in storage.
 - **Served by the site.** Images load from the site's own hostname at
   `/media/<name>`, whichever storage is configured, and are cached for a year
-  (stored images never change).
+  (stored images never change). On a site
+  [under a path](#serving-a-site-under-a-path) the body still says
+  `/media/<name>`; the path is added when the post is shown.
 - **Deleted with the site.** Deleting a site deletes its images.
 
 Each site's images are kept in a folder named after its key: `<media_path>/<key>/`
@@ -374,7 +438,9 @@ This serves, on that site's hostname:
 
 Section and page slugs must each be a single path segment (letters, digits,
 `.`, `-`, `_`). The section slugs `blog`, `static`, `admin`, `about`, `auth`,
-`invite` and `media` are reserved for built-in routes. A save with invalid JSON or an invalid
+`invite` and `media` are reserved for built-in routes. On a site
+[under a path](#serving-a-site-under-a-path), section pages are under it too:
+`/posts/projects/one`. A save with invalid JSON or an invalid
 slug is rejected and changes nothing. A page whose template is missing from the
 theme 404s.
 
@@ -416,6 +482,19 @@ tags, are included. `static/` comes from the site's theme. `media/` holds the
 site's uploaded images, read from whichever storage is configured, so the
 posts' `/media/...` links work when the tree is served at the site's root. If
 an image can't be read, that site's generate fails.
+
+The tree for a site [under a path](#serving-a-site-under-a-path) is also meant for
+the hostname's root, so everything is in a folder named after the path:
+
+| URL | Output file |
+|---|---|
+| `/posts` | `out/<key>/posts/index.html` |
+| `/posts/<slug>` | `out/<key>/posts/<slug>/index.html` |
+| `/posts/<section>/<page>` | `out/<key>/posts/<section>/<page>/index.html` |
+| `/posts/static/**`, `/posts/media/<name>` | `out/<key>/posts/static/**`, `out/<key>/posts/media/<name>` |
+
+`generate` doesn't delete files from earlier runs, so start with an empty output
+folder after changing a site's path.
 
 Admin routes are not generated. The `/about` redirect belongs in your web server config, not the static output.
 
@@ -499,6 +578,45 @@ server {
     }
 }
 ```
+
+### Sharing a hostname with another server
+
+For a site [served under a path](#serving-a-site-under-a-path), send ntx that path
+and nothing else:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name example.com;
+
+    # ntx: the site's path is /posts
+    location = /posts {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+    location /posts/ {
+        client_max_body_size 21m;   # media_max_upload_mb + room for the form
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # everything else on example.com
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_set_header Host $host;
+    }
+}
+```
+
+- **Don't strip the path.** ntx expects to see `/posts/my-post`, not `/my-post`.
+  Write `proxy_pass http://127.0.0.1:8080;` with nothing after the port: a trailing
+  slash there makes nginx cut `/posts/` off, and every page is then a 404.
+- **Use both locations.** `location /posts` on its own would also send ntx
+  `/postscript` and anything else starting with those letters.
 
 ### File locations (recommended)
 
