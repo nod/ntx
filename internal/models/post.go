@@ -9,6 +9,9 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"github.com/nod/ntx/internal/validate"
 )
 
 var slugRe = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
@@ -188,7 +191,13 @@ func (s *PostStore) Create(p *Post) error {
 		now := time.Now()
 		r.FirstPublishedAt = &now
 	}
-	if err := s.db.Create(&r).Error; err != nil {
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		if err := s.checkSlug(tx, p.Slug); err != nil {
+			return err
+		}
+		return tx.Create(&r).Error
+	})
+	if err != nil {
 		return s.slugTaken(err, p.Slug)
 	}
 	p.ID = int64(r.ID)
@@ -261,6 +270,9 @@ func (s *PostStore) writePost(p *Post, tags []dbTag, fields map[string]any, draf
 		}
 		if !p.ContentUpdatedAt.IsZero() && !cur.ContentUpdatedAt.Equal(p.ContentUpdatedAt) {
 			return ErrEditConflict
+		}
+		if err := s.checkSlug(tx, p.Slug); err != nil {
+			return err
 		}
 		version := cur.ContentUpdatedAt
 		var curTags []dbTag
@@ -407,6 +419,26 @@ func (s *PostStore) resolveTagsOn(db *gorm.DB, names []string) ([]dbTag, error) 
 		tags = append(tags, t)
 	}
 	return tags, nil
+}
+
+// checkSlug refuses a slug that ntx's own pages use, if the site has a path
+// (see validate.ReservedPostSlugs). It reads the site under a key-share
+// lock held until tx ends, so a path set at the same moment waits for this
+// post and then sees it; updateSite has the other half.
+func (s *PostStore) checkSlug(tx *gorm.DB, slug string) error {
+	var site dbSite
+	err := tx.Clauses(clause.Locking{Strength: "KEY SHARE"}).
+		Select("id", "path", "about_slug").First(&site, "id = ?", s.siteID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return fmt.Errorf("site %d not found", s.siteID)
+	}
+	if err != nil {
+		return err
+	}
+	if site.Path != "" && slices.Contains(validate.ReservedPostSlugs(site.AboutSlug), slug) {
+		return invalid("the slug %q is used by ntx's own pages on this site; pick another", slug)
+	}
+	return nil
 }
 
 // slugTaken turns a unique-constraint failure writing a post row into a

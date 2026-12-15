@@ -200,7 +200,30 @@ func normalizeSite(d *gorm.DB, site *Site, platformHostname string, excludeID in
 	if n > 0 {
 		return invalid("hostname %q is already used by another site", site.Hostname)
 	}
-	return nil
+	return refuseHiddenPosts(d, site, excludeID)
+}
+
+// refuseHiddenPosts refuses settings under which ntx's own pages would hide
+// posts the site (siteID, 0 for a new one) already has: see
+// validate.ReservedPostSlugs. Drafts count too, since they'd be hidden once
+// published.
+func refuseHiddenPosts(d *gorm.DB, site *Site, siteID int64) error {
+	if site.Path == "" {
+		return nil
+	}
+	var slugs []string
+	if err := d.Model(&dbPost{}).
+		Where("site_id = ? AND slug IN ?", siteID, validate.ReservedPostSlugs(site.AboutSlug)).
+		Order("slug").Pluck("slug", &slugs).Error; err != nil {
+		return err
+	}
+	if len(slugs) == 0 {
+		return nil
+	}
+	for i, slug := range slugs {
+		slugs[i] = fmt.Sprintf("%q", slug)
+	}
+	return invalid("ntx's own pages under %s would hide the posts with these slugs; change them first: %s", site.Path, strings.Join(slugs, ", "))
 }
 
 // Create validates and inserts site, setting its ID.
@@ -261,6 +284,9 @@ func (s *SiteStore) SaveSettings(site *Site, secs []Section, platformHostname st
 
 func updateSite(d *gorm.DB, site *Site, platformHostname string) error {
 	return retryOnDuplicate(d, func(tx *gorm.DB) error {
+		// Locked before normalizeSite looks at the site's posts: a post
+		// being written (PostStore.checkSlug) is waited for and seen, and
+		// one that comes later waits and sees the new path.
 		var cur dbSite
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&cur, site.ID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {

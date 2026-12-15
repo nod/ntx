@@ -96,6 +96,18 @@ func SectionSlug(slug string) error {
 	return nil
 }
 
+// ReservedPostSlugs are the slugs no post can have on a site with a path:
+// posts sit right under it, next to ntx's own pages (/posts/admin). "about"
+// is one of them only when the about page is some other post; otherwise
+// /posts/about is the about post itself.
+func ReservedPostSlugs(aboutSlug string) []string {
+	slugs := []string{"admin", "auth", "invite", "media", "static"}
+	if aboutSlug != "about" {
+		slugs = append(slugs, "about")
+	}
+	return slugs
+}
+
 // Email checks an address that the caller has already trimmed and
 // lowercased. It is deliberately loose: the provider verifies the mailbox;
 // this only keeps obvious typos and junk out of the users table.
