@@ -1,0 +1,21 @@
+{{define "title"}}delete namespace{{end}}
+{{define "content"}}
+<section class="narrow">
+  {{with .Target}}
+  <h1>delete {{.Label}}</h1>
+  <p>{{if $.Ask}}Links to <code>{{.Route}}</code> and to its posts stop working. The posts themselves are kept.{{else}}It has no posts. Links to <code>{{.Route}}</code> stop working.{{end}}</p>
+  <form method="POST" action="{{$.BasePath}}/admin/namespaces/{{.ID}}/delete" class="stack">
+    {{if $.Ask}}
+    <label for="move_to">move its {{$.What}} to</label>
+    <select id="move_to" name="move_to" required>
+      {{range $.Targets}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+    </select>
+    {{end}}
+    <div class="actions">
+      <button type="submit" class="danger">delete namespace</button>
+      <a href="{{$.BasePath}}/admin/namespaces" class="button">cancel</a>
+    </div>
+  </form>
+  {{end}}
+</section>
+{{end}}

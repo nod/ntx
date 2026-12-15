@@ -24,6 +24,12 @@ type Post struct {
 	Body      string
 	Published bool
 	Tags      []string
+	// NamespaceID is where the post is; 0 is the site's first namespace.
+	NamespaceID int64
+	// Landing: the post is its namespace's landing page. Read-only: set by
+	// SiteStore.UpdateNamespace, and cleared here when the post is
+	// unpublished or moved.
+	Landing bool
 	// AuthorID is who wrote the post; nil once the author's account is
 	// deleted. Set on Create, never changed by Update.
 	AuthorID *int64
@@ -32,8 +38,8 @@ type Post struct {
 	FirstPublishedAt *time.Time
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
-	// ContentUpdatedAt is when the title, body or tags last changed: the
-	// version pending changes are compared against. Publishing,
+	// ContentUpdatedAt is when the title, body, tags or namespace last
+	// changed: the version pending changes are compared against. Publishing,
 	// unpublishing, a slug change or a save without changes leave it alone.
 	ContentUpdatedAt time.Time
 }
@@ -47,7 +53,10 @@ type dbPost struct {
 	Body      string  `gorm:"not null"`
 	Published bool    `gorm:"default:false"`
 	Tags      []dbTag `gorm:"many2many:post_tags;joinForeignKey:post_id;joinReferences:tag_id"`
-	AuthorID  *int64
+	// NamespaceID is nil for the first namespace.
+	NamespaceID *int64
+	IsLanding   bool
+	AuthorID    *int64
 	// FirstPublishedAt is written only through SQL (see Create and Update).
 	FirstPublishedAt *time.Time
 	CreatedAt        time.Time
@@ -123,16 +132,23 @@ func (s *PostStore) ListByAuthor(authorID int64) ([]Post, error) {
 	return posts, nil
 }
 
-func (s *PostStore) ListByTag(tag string) ([]Post, error) {
+// inNamespace confines a query on posts to this site's namespace ns.
+func (s *PostStore) inNamespace(q *gorm.DB, ns int64) *gorm.DB {
+	return q.Where("posts.site_id = ? AND COALESCE(posts.namespace_id, 0) = ?", s.siteID, ns)
+}
+
+// Listed is what namespace ns lists: its published posts, newest first,
+// except its landing page. tag, if set, keeps only posts with that tag.
+func (s *PostStore) Listed(ns int64, tag string) ([]Post, error) {
+	q := s.inNamespace(s.db, ns).Preload("Tags", "site_id = ?", s.siteID).
+		Where("posts.published = ? AND posts.is_landing = ?", true, false).
+		Order("posts.created_at desc")
+	if tag != "" {
+		q = q.Joins("JOIN post_tags ON post_tags.post_id = posts.id").
+			Joins("JOIN tags ON tags.id = post_tags.tag_id AND tags.name = ? AND tags.site_id = ?", tag, s.siteID)
+	}
 	var records []dbPost
-	err := s.db.Preload("Tags", "site_id = ?", s.siteID).
-		Where("posts.site_id = ?", s.siteID).
-		Joins("JOIN post_tags ON post_tags.post_id = posts.id").
-		Joins("JOIN tags ON tags.id = post_tags.tag_id AND tags.name = ? AND tags.site_id = ?", tag, s.siteID).
-		Where("posts.published = ?", true).
-		Order("posts.created_at desc").
-		Find(&records).Error
-	if err != nil {
+	if err := q.Find(&records).Error; err != nil {
 		return nil, err
 	}
 	posts := make([]Post, len(records))
@@ -140,6 +156,55 @@ func (s *PostStore) ListByTag(tag string) ([]Post, error) {
 		posts[i] = toPost(r)
 	}
 	return posts, nil
+}
+
+// LandingPost is the post namespace ns shows at its route, or nil if it
+// shows the list.
+func (s *PostStore) LandingPost(ns int64) (*Post, error) {
+	var r dbPost
+	err := s.inNamespace(s.db, ns).Preload("Tags", "site_id = ?", s.siteID).
+		Where("posts.is_landing = ? AND posts.published = ?", true, true).First(&r).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	p := toPost(r)
+	return &p, nil
+}
+
+// LandingPosts is every landing page of the site, by namespace.
+func (s *PostStore) LandingPosts() (map[int64]Post, error) {
+	var records []dbPost
+	if err := s.db.Where("site_id = ? AND is_landing = ? AND published = ?", s.siteID, true, true).Find(&records).Error; err != nil {
+		return nil, err
+	}
+	m := make(map[int64]Post, len(records))
+	for _, r := range records {
+		p := toPost(r)
+		m[p.NamespaceID] = p
+	}
+	return m, nil
+}
+
+// NamespaceCounts is how many posts each namespace has, drafts included.
+// One without posts has no entry.
+func (s *PostStore) NamespaceCounts() (map[int64]int, error) {
+	var rows []struct {
+		Ns int64
+		N  int
+	}
+	err := s.db.Model(&dbPost{}).Select("COALESCE(namespace_id, 0) AS ns, COUNT(*) AS n").
+		Where("site_id = ?", s.siteID).Group("COALESCE(namespace_id, 0)").Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	m := make(map[int64]int, len(rows))
+	for _, r := range rows {
+		m[r.Ns] = r.N
+	}
+	return m, nil
 }
 
 func (s *PostStore) GetBySlug(slug string) (*Post, error) {
@@ -185,6 +250,7 @@ func (s *PostStore) Create(p *Post) error {
 		Tags:      tags,
 		AuthorID:  p.AuthorID,
 
+		NamespaceID:      nsRef(p.NamespaceID),
 		ContentUpdatedAt: dbNow(),
 	}
 	if p.Published {
@@ -192,7 +258,7 @@ func (s *PostStore) Create(p *Post) error {
 		r.FirstPublishedAt = &now
 	}
 	err = s.db.Transaction(func(tx *gorm.DB) error {
-		if err := s.checkSlug(tx, p.Slug); err != nil {
+		if err := s.checkPlace(tx, p.NamespaceID, p.Slug); err != nil {
 			return err
 		}
 		return tx.Create(&r).Error
@@ -231,8 +297,8 @@ var ErrLiveOnce = errors.New("post has been published")
 // writePost).
 var ErrEditConflict = errors.New("post was changed since the edit started")
 
-// UpdateContent saves a post's slug, title, body and tags, leaving its
-// published state alone: a plain save must never publish or unpublish,
+// UpdateContent saves a post's slug, title, body, tags and namespace,
+// leaving its published state alone: a plain save must never publish or unpublish,
 // whatever the caller read earlier.
 func (s *PostStore) UpdateContent(p *Post) error { return s.updateContent(p, false) }
 
@@ -252,9 +318,10 @@ func (s *PostStore) updateContent(p *Post, draftOnly bool) error {
 	return s.writePost(p, tags, map[string]any{}, draftOnly)
 }
 
-// writePost saves p's slug, title, body and tags, plus fields, in one
-// transaction holding the post's row lock. content_updated_at moves only
-// if the title, body or tags actually change. draftOnly refuses a post
+// writePost saves p's slug, title, body, tags and namespace, plus fields,
+// in one transaction holding the post's row lock. content_updated_at moves
+// only if something besides the slug actually changes. A landing page that
+// is moved or unpublished stops being one. draftOnly refuses a post
 // that has been live (ErrLiveOnce). If p.ContentUpdatedAt is set, it is
 // the content version the edit started from: if the post's content has
 // changed since, nothing is written (ErrEditConflict). Zero skips the
@@ -271,16 +338,23 @@ func (s *PostStore) writePost(p *Post, tags []dbTag, fields map[string]any, draf
 		if !p.ContentUpdatedAt.IsZero() && !cur.ContentUpdatedAt.Equal(p.ContentUpdatedAt) {
 			return ErrEditConflict
 		}
-		if err := s.checkSlug(tx, p.Slug); err != nil {
+		if err := s.checkPlace(tx, p.NamespaceID, p.Slug); err != nil {
 			return err
 		}
+		moved := nsID(cur.NamespaceID) != p.NamespaceID
 		version := cur.ContentUpdatedAt
 		var curTags []dbTag
 		if err := tx.Model(cur).Association("Tags").Find(&curTags); err != nil {
 			return err
 		}
 		fields["slug"], fields["title"], fields["body"] = p.Slug, p.Title, p.Body
-		if cur.Title != p.Title || cur.Body != p.Body || !sameTags(curTags, tags) {
+		fields["namespace_id"] = nsRef(p.NamespaceID)
+		// Publishing clears it too: an unpublished post still has it if a
+		// release from before namespaces unpublished it.
+		if published, ok := fields["published"].(bool); moved || ok && !(published && cur.Published) {
+			fields["is_landing"] = false
+		}
+		if moved || cur.Title != p.Title || cur.Body != p.Body || !sameTags(curTags, tags) {
 			version = dbNow()
 			fields["content_updated_at"] = version
 		}
@@ -344,16 +418,16 @@ func (s *PostStore) DeleteDraft(id int64) error {
 	return nil
 }
 
-// AllTags lists the site's tags that are attached to at least one published
-// post. It feeds public pages, so a draft's tags must never appear here;
-// admin views count every tag through Stats.
-func (s *PostStore) AllTags() ([]string, error) {
+// AllTags lists the tags of the posts namespace ns lists (see Listed). It
+// feeds public pages, so a draft's tags must never appear here; admin views
+// count every tag through Stats.
+func (s *PostStore) AllTags(ns int64) ([]string, error) {
 	var names []string
-	err := s.db.Model(&dbTag{}).
+	err := s.inNamespace(s.db.Model(&dbTag{}), ns).
 		Distinct("tags.name").
 		Joins("JOIN post_tags ON post_tags.tag_id = tags.id").
-		Joins("JOIN posts ON posts.id = post_tags.post_id AND posts.published = ?", true).
-		Where("tags.site_id = ? AND posts.site_id = ?", s.siteID, s.siteID).
+		Joins("JOIN posts ON posts.id = post_tags.post_id AND posts.published = ? AND posts.is_landing = ?", true, false).
+		Where("tags.site_id = ?", s.siteID).
 		Order("tags.name").
 		Pluck("tags.name", &names).Error
 	if err != nil {
@@ -421,29 +495,61 @@ func (s *PostStore) resolveTagsOn(db *gorm.DB, names []string) ([]dbTag, error) 
 	return tags, nil
 }
 
-// checkSlug refuses a slug that ntx's own pages use, if the site has a path
-// (see validate.ReservedPostSlugs). It reads the site under a key-share
-// lock held until tx ends, so a path set at the same moment waits for this
-// post and then sees it; updateSite has the other half.
-func (s *PostStore) checkSlug(tx *gorm.DB, slug string) error {
+// nsRef is a namespace ID as posts.namespace_id has it: nil for the first.
+func nsRef(id int64) *int64 {
+	if id == 0 {
+		return nil
+	}
+	return &id
+}
+
+func nsID(ref *int64) int64 {
+	if ref == nil {
+		return 0
+	}
+	return *ref
+}
+
+// checkPlace refuses to put a post with this slug in namespace ns if there
+// is no such namespace on the site, or if something else has the post's
+// address: another namespace, or ntx's own pages (see
+// validate.ReservedPostSlugs). It reads the site under a key-share lock held
+// until tx ends, so a path set or a namespace changed at the same moment
+// waits for this post and then sees it (checkAddresses has the other half).
+func (s *PostStore) checkPlace(tx *gorm.DB, ns int64, slug string) error {
 	var site dbSite
 	err := tx.Clauses(clause.Locking{Strength: "KEY SHARE"}).
-		Select("id", "path", "about_slug").First(&site, "id = ?", s.siteID).Error
+		Select("id", "path", "about_slug", "posts_name").First(&site, "id = ?", s.siteID).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return fmt.Errorf("site %d not found", s.siteID)
 	}
 	if err != nil {
 		return err
 	}
-	if site.Path != "" && slices.Contains(validate.ReservedPostSlugs(site.AboutSlug), slug) {
+	namespaces, err := loadNamespaces(tx, &site)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(namespaces, func(n Namespace) bool { return n.ID == ns })
+	if i < 0 {
+		return invalid("the namespace you picked no longer exists; pick another")
+	}
+	if ns == 0 && site.Path != "" && slices.Contains(validate.ReservedPostSlugs(site.AboutSlug), slug) {
 		return invalid("the slug %q is used by ntx's own pages on this site; pick another", slug)
+	}
+	for _, other := range namespaces {
+		if at, ok := postSlugAt(namespaces[i], other.Route); ok && at == slug {
+			return invalid("a post with the slug %q in %q would be at %s, where the namespace %q is", slug, namespaces[i].Label(), other.Route, other.Label())
+		}
 	}
 	return nil
 }
 
 // slugTaken turns a unique-constraint failure writing a post row into a
-// form error: (site_id, slug) is the only unique key there, and the index
-// is the only check, so two requests can't both take a slug.
+// form error. (site_id, slug) is the only unique key such a write can break:
+// posts_one_landing is the other one, and post writes only ever clear
+// is_landing. The index is the only check, so two requests can't both take
+// a slug.
 func (s *PostStore) slugTaken(err error, slug string) error {
 	if isDuplicate(s.db, err) {
 		return invalid("another post on this site already uses the slug %q", slug)
@@ -465,6 +571,9 @@ func toPost(r dbPost) Post {
 
 		FirstPublishedAt: r.FirstPublishedAt,
 		AuthorID:         r.AuthorID,
+
+		NamespaceID: nsID(r.NamespaceID),
+		Landing:     r.IsLanding,
 	}
 	for _, t := range r.Tags {
 		p.Tags = append(p.Tags, t.Name)

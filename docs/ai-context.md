@@ -22,12 +22,13 @@ go 1.26.4
 ```
 main.go                        # CLI entrypoint (cobra); openApp wires everything for serve/generate
 internal/
-  validate/validate.go         # naming rules: Key, Hostname, Path, Segment, SectionSlug, ReservedSectionSlugs, ReservedPostSlugs
+  validate/validate.go         # naming rules: Key, Hostname, Path, Route, Segment, SectionSlug, OwnPage, ReservedSectionSlugs, ReservedPostSlugs
   config/config.go             # server-only Config; rejects legacy [[site]]-era keys
   db/db.go                     # SQLite/Postgres open, goose migrations, legacy-schema refusal
   db/migrations/{sqlite,postgres}/   # 100_initial.sql, then one file per schema change
   db/dbtest/dbtest.go          # tests' database: in-memory SQLite, or a fresh Postgres schema
   models/site.go               # SiteStore: sites + sections CRUD with validation; ValidationError
+  models/namespace.go          # Namespace, its SiteStore writes, checkAddresses (nothing shares an address)
   models/user.go               # UserStore: root bootstrap, people by email, edits (root-guarded)
   models/membership.go         # MembershipStore: role + can_publish per (user, site)
   models/identity.go           # IdentityStore: provider logins, reassigned-account guard
@@ -51,6 +52,8 @@ internal/
   handlers/handler.go          # Deps, Handler, TemplateCache (per theme), serve, render, Require*
   handlers/routes.go           # Mount: the route tables (at the root, under a path), basePath
   handlers/{home,blog,section,admin,settings,platform,generate}.go
+  handlers/namespace.go        # which namespace a request is for; its list, post and landing pages
+  handlers/namespaces.go       # /admin/namespaces
   handlers/signin.go           # /auth/start, /auth/callback, /invite/{token}
   handlers/members.go          # /admin/members, /admin/invites
   handlers/users.go            # /admin/platform/users
@@ -91,16 +94,17 @@ Every `media_*` key has a `SetDefault`, which is what lets `AutomaticEnv` reach 
 
 ## Data model
 
-Goose migrations, one set per dialect with the same version numbers. `100_initial.sql` creates every table: `users`, `identities`, `sites`, `memberships`, `invites`, `sessions`, `posts`, `post_revisions`, `tags`, `post_tags`, `sections` and `section_pages`. `101_site_path.sql` adds `sites.path`. Deployed databases have these applied, so never edit one: a schema change is a new file in both folders. `db.Open` returns `ErrLegacySchema` for a database that recorded any goose version below 100: there is no upgrade path. SQLite turns foreign keys on through the DSN (`_pragma=foreign_keys(1)`), and deletes cascade: deleting a site removes its posts, tags, sections and sessions.
+Goose migrations, one set per dialect with the same version numbers. `100_initial.sql` creates every table: `users`, `identities`, `sites`, `memberships`, `invites`, `sessions`, `posts`, `post_revisions`, `tags`, `post_tags`, `sections` and `section_pages`. `101_site_path.sql` adds `sites.path`. `102_namespaces.sql` adds `namespaces`, `sites.posts_name`, and `namespace_id` and `is_landing` on posts. Deployed databases have these applied, so never edit one: a schema change is a new file in both folders. `db.Open` returns `ErrLegacySchema` for a database that recorded any goose version below 100: there is no upgrade path. SQLite turns foreign keys on through the DSN (`_pragma=foreign_keys(1)`), and deletes cascade: deleting a site removes its posts, tags, namespaces, sections and sessions.
 
 - **Sites** (`models.Site`): `Key` is immutable after creation and names the generate output folder. `Hostname` is lowercase, unique, and never equal to `platform_hostname`. `Path` is where on the hostname the site is served: `""` for the root, or `/posts` (see [Serving under a path](#serving-under-a-path)). Changing either deletes the site's sessions. `Theme` is a theme name. Sections and pages are stored in their own tables with `vars` as JSON objects; `SiteStore.SetSections` validates the whole set before writing, so a rejected set changes nothing. The settings page saves through `SiteStore.SaveSettings`, which writes the site's name, description, about slug and sections in one transaction (either refused, neither changes; hostname, path and theme stay as stored, even if they changed while the save was on its way), and rejects any text after the sections JSON list.
+- **Namespaces** (`models.Namespace`, `Site.Namespaces`): see [Namespaces](#namespaces). Where a site's posts can be: a name, a route, and maybe a landing page.
 - **Users** (`models.User`): root (created by `EnsureRoot`; NULL email; a partial unique index allows one `is_root` row) and people, keyed by lowercase email. Every store write that would give root an email, identity, membership or name, or change or delete it, returns `ErrRootProtected`. Emails go through `models.NormalizeEmail`.
 - **Memberships**: one per (user, site), role `admin` or `contributor`, plus `can_publish` (meaningful for contributors only).
 - **Identities**: (configured issuer, subject) → user. `Link` refuses a second subject from the same issuer for one user (`ErrIdentityConflict`, the reassigned-account guard).
 - **Invites**: sha256 of the token, 7-day expiry, one unused row per (site, email). `Accept` is one transaction: conditional `used_at` update, find-or-create the user, link the identity, add the membership.
 - **Sessions** (`models.Session`): the cookie holds a random token, and the DB stores its sha256. `SiteID` is the site the session was issued on, or nil for root on the platform host. Root sessions store `RootDigest(root_password_hash)`. `last_seen_at` is written at most once a minute. `serve` sweeps every 10 minutes (`app.sweepEvery` in `main.go`): `SessionStore.DeleteExpired` removes expired rows, and `Limiter.Sweep` forgets IPs with no failures left in the window.
-- **Posts** (`models.PostStore`): every query is scoped by `ForSite(siteID)`, with the site condition written as SQL; GORM drops zero-valued struct fields from a struct-based Where. `FirstPublishedAt` is set on the first publish and never cleared. `AllTags` returns only tags on published posts, because it feeds public pages; `Stats` counts every tag. `UpdateContent` saves content without touching the published state (the editor's Save uses it); `Update` also writes `published`. The three post writes share `writePost`, which holds the post's row lock; when `p.ContentUpdatedAt` is set (the handler fills it from the editor's `base`), a post whose content changed since returns `ErrEditConflict`, and the editor comes back (409) with the person's text and the current version as its base. `UpdateDraft` and `DeleteDraft` are for people who may only touch never-published drafts: the "never published" check is part of the write, so a post an admin publishes at the same moment is left alone (`ErrLiveOnce`).
-- **Pending revisions** (`models.Revision`, `post_revisions`, methods on `PostStore`): at most one per post, only on live-once posts (`ErrNotLiveOnce`). Title, body and tags, never slug. `BaseUpdatedAt` is the post's `ContentUpdatedAt` (the `content_updated_at` column, moved only when the title, body or tags actually change, never by publishing, unpublishing or a slug change) when the contributor opened the editor (sent back in the form's hidden `base` field), kept on later saves; `Stale(post)` compares the two. The revision's `UpdatedAt` is its version: `PublishPending` and `DiscardPending` take the version the admin was shown and return `ErrRevisionChanged` if it moved, and `PublishPending` returns `ErrStale` unless its `overwrite` argument is the post's current `ContentUpdatedAt` (the "publish anyway" form sends the version the page showed, so a later edit is never overwritten unseen). Revision timestamps are written truncated to microseconds, so SQLite and Postgres store exactly what Go holds; compare only values read back from the database, with `Equal`. Every revision write first locks the post row (`lockPostInSite`, `SELECT ... FOR UPDATE` on Postgres), so writes to one post's revision run one at a time and a direct edit can't slip between a publish's stale check and its copy; publish and discard delete only the version they checked. Lock order is person, site, post: `lockPostInSite` first takes a key-share lock on the site row (`keyShare`), and `SavePending` on its author's user row before that, so deleting a site or a person waits for an in-flight post write instead of deadlocking with it (a delete locks the parent row, then cascades to the post). A new write under the post lock that adds a row pointing at a user or site must take that parent's key-share lock first, in this order. `revision_race_test.go` holds another request's writes open to test this; only Postgres runs the requests side by side, since SQLite runs them one after another.
+- **Posts** (`models.PostStore`): every query is scoped by `ForSite(siteID)`, with the site condition written as SQL; GORM drops zero-valued struct fields from a struct-based Where. `FirstPublishedAt` is set on the first publish and never cleared. `Listed(ns, tag)` is what a namespace lists, `AllTags(ns)` the tags of those posts: both feed public pages, so only published posts count. `Stats` counts every tag. `UpdateContent` saves content without touching the published state (the editor's Save uses it); `Update` also writes `published`. The three post writes share `writePost`, which holds the post's row lock; when `p.ContentUpdatedAt` is set (the handler fills it from the editor's `base`), a post whose content changed since returns `ErrEditConflict`, and the editor comes back (409) with the person's text and the current version as its base. `UpdateDraft` and `DeleteDraft` are for people who may only touch never-published drafts: the "never published" check is part of the write, so a post an admin publishes at the same moment is left alone (`ErrLiveOnce`).
+- **Pending revisions** (`models.Revision`, `post_revisions`, methods on `PostStore`): at most one per post, only on live-once posts (`ErrNotLiveOnce`). Title, body, tags and namespace, never slug. `BaseUpdatedAt` is the post's `ContentUpdatedAt` (the `content_updated_at` column, moved only when the title, body, tags or namespace actually change, never by publishing, unpublishing or a slug change) when the contributor opened the editor (sent back in the form's hidden `base` field), kept on later saves; `Stale(post)` compares the two. The revision's `UpdatedAt` is its version: `PublishPending` and `DiscardPending` take the version the admin was shown and return `ErrRevisionChanged` if it moved, and `PublishPending` returns `ErrStale` unless its `overwrite` argument is the post's current `ContentUpdatedAt` (the "publish anyway" form sends the version the page showed, so a later edit is never overwritten unseen). Revision timestamps are written truncated to microseconds, so SQLite and Postgres store exactly what Go holds; compare only values read back from the database, with `Equal`. Every revision write first locks the post row (`lockPostInSite`, `SELECT ... FOR UPDATE` on Postgres), so writes to one post's revision run one at a time and a direct edit can't slip between a publish's stale check and its copy; publish and discard delete only the version they checked. Lock order is person, site, post: `lockPostInSite` first takes a key-share lock on the site row (`keyShare`), and `SavePending` on its author's user row before that, so deleting a site or a person waits for an in-flight post write instead of deadlocking with it (a delete locks the parent row, then cascades to the post). A new write under the post lock that adds a row pointing at a user or site must take that parent's key-share lock first, in this order. `revision_race_test.go` holds another request's writes open to test this; only Postgres runs the requests side by side, since SQLite runs them one after another.
 
 Store methods return `*models.ValidationError` for problems with user input. Handlers show its message on the form; any other error is a 500.
 
@@ -119,6 +123,7 @@ Then `(*handlers.Handler).Mount` routes it (`internal/handlers/routes.go`). This
 | Route | Notes |
 |---|---|
 | `GET /`, `/about`, `/blog`, `/blog/{slug}`, `/static/*` | public, from the site's theme |
+| `GET <route>`, `<route>/{slug}` | public: every other [namespace](#namespaces), looked for before this table |
 | `GET /media/{name}` | an uploaded image from the site's folder; 404 for a name not matching `media.NameRe`, 502 (logged) for a storage error |
 | `GET /{section}/{page}` | registered last; static segments win in chi |
 | `/admin/assets/*` | embedded CSS/JS |
@@ -126,30 +131,42 @@ Then `(*handlers.Handler).Mount` routes it (`internal/handlers/routes.go`). This
 | `/auth/start`, `/auth/callback`, `/invite/{token}` | SSO and invites; site hosts only |
 | `/admin/posts...` | `RequireMember`, then per-action `authz` checks |
 | `POST /admin/media` | `RequireMember`; image upload from the editor, JSON in and out |
-| `/admin/members...`, `/admin/invites/...`, `/admin/settings` | `RequireSiteAdmin`: needs a site, otherwise 404 (e.g. on the platform host) |
+| `/admin/namespaces...`, `/admin/members...`, `/admin/invites/...`, `/admin/settings` | `RequireSiteAdmin`: needs a site, otherwise 404 (e.g. on the platform host) |
 | `/admin/platform/sites...`, `/admin/platform/users...` | `RequirePlatform`: root and platform admins, on any host they're signed in on |
 
-Each handler that needs a site goes through `h.serve(w, r, func(w, r, site *models.Site))`, the single place an unresolved site becomes a 404. Theme templates render through `h.render(w, site, name, data)`, which merges `SiteName`, `SiteURL` (the hostname), `SiteDescription`, `BasePath` and `BlogPath`. Admin pages render through `h.admin(w, r, page, data)`, which adds `Actor`, `Site`, `BasePath` and `Error` and uses `adminui`.
+Each handler that needs a site goes through `h.serve(w, r, func(w, r, site *models.Site))`, the single place an unresolved site becomes a 404. Theme templates render through `h.render(w, site, name, data)`, which merges `SiteName`, `SiteURL` (the hostname), `SiteDescription`, `BasePath`, `BlogPath` and `Namespaces`. Admin pages render through `h.admin(w, r, page, data)`, which adds `Actor`, `Site`, `BasePath` and `Error` and uses `adminui`.
 
-After any write to sites or sections, call `Registry.Reload()`. ntx is single-instance, so the in-memory registry is the cache.
+After any write to sites, sections or namespaces, call `Registry.Reload()`. ntx is single-instance, so the in-memory registry is the cache.
 
 ### Serving under a path
 
 The design is `docs/superpowers/specs/2026-12-15-serving-path-design.md`. `Site.Path` is `""` or a path like `/posts`, tidied by `models.NormalizePath` and checked by `validate.Path`.
 
-- **Routing.** `Mount` builds two tables with `h.routes(underPath)`. They differ only in posts: `/`, `/blog` and `/blog/{slug}` at the root; `/` (the list) and `/{slug}` under a path. `cutBase` takes the path off the request before routing, so route patterns and `r.URL.Path` in handlers never include it. Outside the path is `http.NotFound`. `/posts` and `/posts/` both serve the list; don't redirect between them (nginx may do the opposite, and it would loop).
+- **Routing.** `Mount` builds two tables with `h.routes(underPath)`. They differ only in posts: `/`, `/blog` and `/blog/{slug}` at the root; `/` (the list) and `/{slug}` under a path. `cutBase` takes the path off the request before routing, so route patterns and `r.URL.Path` in handlers never include it. Outside the path is `http.NotFound`, unless it's another namespace's route. `/posts` and `/posts/` both serve the list; don't redirect between them (nginx may do the opposite, and it would loop).
 - **Every URL ntx hands out starts with the base path.** Never write a bare `"/admin/..."` into a response:
   - redirects: `h.redirect(w, r, "/admin/posts")`, which adds it; `h.message`'s link too;
   - admin templates: `{{$.BasePath}}/admin/...`;
-  - themes: `{{$.BasePath}}/...`, and `{{$.BlogPath}}` for posts;
+  - themes: `{{$.BasePath}}/...`, and a namespace's `.Path` for posts;
   - absolute URLs (callback, invite): `h.externalURL`;
   - cookies: `ntx_session` has `Path=<path>` (`/` at the root), `ntx_oauth` has `<path>/auth`.
 
   When the site's path may have changed since the request came in (this request changed it, or it waited for a sign-in provider), use `h.withFreshSite(r)` first. `TestAdminLinksStayUnderPath` crawls the admin and fails on a link that forgets.
 - **Referer.** Under a path, every response has `Referrer-Policy: strict-origin`: browsers ask the hostname's root, which is another server, for `/favicon.ico`, and the Referer would otherwise carry invite tokens and provider codes. `no-referrer` would also send `Origin: null` on form posts, which the cross-origin check refuses when a browser sends no `Sec-Fetch-Site`.
-- **Reserved post slugs.** Under a path, posts sit next to ntx's own first segments, so `validate.ReservedPostSlugs` are refused as slugs, when a post is written (`PostStore.checkSlug`) and when a site update would hide an existing post (`refuseHiddenPosts`). `about` is reserved only if the about slug is something else; otherwise `/posts/about` is that post, served by `About` directly. `updateSite` locks the site row `FOR UPDATE` before it looks at posts, and `checkSlug` reads the site under a key-share lock, so neither can miss the other.
+- **Reserved post slugs.** Under a path, posts sit next to ntx's own first segments, so `validate.ReservedPostSlugs` are refused as slugs, in the first namespace, when a post is written (`PostStore.checkPlace`) and when a site update would hide an existing post (`checkAddresses`). `about` is reserved only if the about slug is something else; otherwise `/posts/about` is that post, served by `About` directly. `updateSite` locks the site row `FOR UPDATE` before it looks at posts, and `checkPlace` reads the site under a key-share lock, so neither can miss the other.
 - **Images** are stored in bodies as `/media/<name>` whatever the path. `renderMarkdown(src, basePath)` adds the path to image and link destinations that match `media.NameRe`, and to nothing else.
 - **The request log** redacts `/invite/<token>` and drops the query of `/auth/callback` and `/auth/start` under any path, including ones no site has (an old invite link's token still works at the new URL).
+
+### Namespaces
+
+The design is `docs/superpowers/specs/2026-12-15-namespaces-design.md`.
+
+- **The first namespace has no row.** Its ID is 0, its route is `Site.PostsRoute()` (the path, or `/blog`), its name is `sites.posts_name`, and its posts have `namespace_id` NULL. So a site that never adds another needs no data, and SQL filters with `COALESCE(namespace_id, 0)`. `Site.Namespaces` always starts with it; the rest have rows in `namespaces`. `Name` is `""` until someone names the first one: admin pages show `Label()`, and themes pick their own word.
+- **Routes count from the top of the domain,** not from the site's path. `Mount` asks `routedNamespace` first (the longest match wins, the site's path included), and serves what follows the route from `namespaceRoutes`. The first namespace's pages are in the ordinary tables. `namespaceOf(r, site)` tells handlers which one they're in.
+- **One address, one thing.** `checkAddresses` refuses any state in which a namespace shares an address with another one, a section, ntx's own pages or a post. Every write that could cause it runs it under `lockSite`: the namespace writes, `SaveSettings`, `SetSections`, site updates. A post write makes the same check for its own post in `checkPlace`, under the key-share lock. Something new that takes an address needs to be in both.
+- **Moving a post** is a content change: it moves `content_updated_at`, so open editors and pending changes notice. A post has one address; `showPost` redirects (302: posts can move back) from any other.
+- **Locks.** A namespace write that changes several posts first locks their authors (key share), then the site, then the posts: deleting a person writes to all of their posts.
+- **Landing pages** are `posts.is_landing`, at most one per namespace (a partial unique index). `SiteStore.UpdateNamespace` sets it. Whatever unpublishes or moves the post clears it in the same write, so the route goes back to the list by itself. It is read on every request, not cached in the registry. The landing page isn't in `Listed`, nor are its tags in `AllTags`. `<route>/_all` (`models.AllSlug`, not a valid slug or route) is the full list while there's a landing page; `BlogPost` answers it.
+- **Deleting one** (`DeleteNamespace`) moves its posts and the pending changes that point at it, without touching the posts' versions. `posts.namespace_id` has no `ON DELETE`, so a namespace with posts can't go any other way.
 
 ## Images (`internal/media`, `internal/handlers/media.go`)
 
@@ -177,7 +194,7 @@ The design is `docs/superpowers/specs/2026-11-30-image-uploads-design.md`.
 
 ### Authorization
 
-`internal/authz` is the role table. Handlers call it (`SiteAdmin`, `SiteMember`, `CanSeePost`, `CanEditPost`, `SavesAsPending`, `CanReviewChanges`, `CanPublishPost`, `CanDeletePost`, `CanManageMember`, `CanChangeUser`, …) and never compare roles themselves. `CanEditPost` means edits apply directly; `SavesAsPending` (never true together with it) means they become the post's pending revision. The review routes are `/admin/posts/{id}/pending` (GET), `.../pending/publish` and `.../pending/discard` (POST), in the `RequireMember` group, gated by `CanReviewChanges`. Route groups: `RequireMember` (posts), `RequireSiteAdmin` (members, settings), `RequirePlatform` (platform views). A post a contributor can't see is a 404.
+`internal/authz` is the role table. Handlers call it (`SiteAdmin`, `SiteMember`, `CanSeePost`, `CanEditPost`, `SavesAsPending`, `CanReviewChanges`, `CanPublishPost`, `CanDeletePost`, `CanManageMember`, `CanChangeUser`, …) and never compare roles themselves. `CanEditPost` means edits apply directly; `SavesAsPending` (never true together with it) means they become the post's pending revision. The review routes are `/admin/posts/{id}/pending` (GET), `.../pending/publish` and `.../pending/discard` (POST), in the `RequireMember` group, gated by `CanReviewChanges`. Route groups: `RequireMember` (posts), `RequireSiteAdmin` (namespaces, members, settings), `RequirePlatform` (platform views). A post a contributor can't see is a 404.
 
 ## Themes and templates
 
@@ -185,7 +202,9 @@ A theme is `themes_path/<name>/templates/` plus `themes_path/<name>/static/`. Na
 
 Theme layout:
 - `base.html` must exist; every page is parsed with it.
-- `home.html` (not used by a site with a path), `blog/index.html` and `blog/post.html`.
+- `home.html` (not used by a site with a path), `blog/index.html` and `blog/post.html`, and optionally `blog/landing.html`.
+- `namespaces/<route>/{index,post,landing}.html` for one namespace, each optional. `nsTemplate` looks there, then in `blog/`; a landing page without a landing template is shown as a post.
+- List, post and landing pages get `.Namespace` (`Name`, `Path`, `First`); list and landing pages also `.ListPath`. `base.html` runs on pages without them, so it needs `{{with}}`.
 - Section pages live at `sections/{section}/{page}/index.html`. A missing section template is a 404 when served, and is skipped with a warning by generate.
 
 One template function is registered: `join` (wraps `strings.Join`).
@@ -196,8 +215,8 @@ Admin templates live in `internal/adminui/templates/` (embedded) and are **not**
 
 `h.Generate(outDir)` walks `Registry.All()` in key order and stops at the first failing site. For each site, under `{outDir}/{key}/` (plus the site's path, if it has one: the tree is meant for the hostname's root), it writes:
 1. home, unless the site has a path;
-2. the blog index (published posts, unfiltered);
-3. each published post;
+2. for each namespace, at its route from the top of the domain: its landing page, if it has one, and its list (published posts, unfiltered; at `<route>/_all` if the landing page has the route);
+3. each post it lists;
 4. each section page;
 5. a copy of the theme's `static/`;
 6. every image under the site's media prefix, into `media/<name>` (`List` then `Open`; any error fails the site).
@@ -217,7 +236,7 @@ Admin routes and the `/about` redirect are not generated. Tag filtering isn't st
 ## How to add a new public route
 
 1. Add an exported method on `*Handler` whose body is `h.serve(w, r, func(w http.ResponseWriter, r *http.Request, site *models.Site) { ... })`.
-2. Register it in `routes` in `handlers/routes.go` before the `/{section}/{page}` catch-all. Add its first path segment to `validate.ReservedSectionSlugs` and `validate.ReservedPostSlugs`, so no section or post can clash with it. A site with a path may already have a post with that slug, which the new route would hide, so think about upgrades.
+2. Register it in `routes` in `handlers/routes.go` before the `/{section}/{page}` catch-all. Add its first path segment to `validate.ReservedSectionSlugs` and `validate.ReservedPostSlugs`, so no section or post can clash with it. A site with a path may already have a post with that slug, and any site a namespace at that route, which the new route would hide, so think about upgrades.
 3. Render with `h.render(w, site, "path/to/template.html", data)`.
 
 Don't add a route for content that fits sections; define a section in the site's settings instead.

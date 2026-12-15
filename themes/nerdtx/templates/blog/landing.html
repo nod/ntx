@@ -1,0 +1,44 @@
+{{template "base.html" .}}
+
+{{define "title"}}{{.Post.Title}} — {{.SiteName}}{{end}}
+
+{{/* The post a namespace shows at its route, with the namespace's other
+     posts under it. */}}
+{{define "content"}}
+<article class="blog-post">
+  <header>
+    <h1>{{.Post.Title}}</h1>
+  </header>
+  <div class="post-body">
+    {{.Rendered}}
+  </div>
+</article>
+
+{{if .Posts}}
+<section class="blog-index">
+  {{if .AllTags}}
+  <div class="tag-filter">
+    <a href="{{.ListPath}}" class="tag">all</a>
+    {{range .AllTags}}
+    <a href="{{$.Namespace.Path}}?tag={{.}}" class="tag">{{.}}</a>
+    {{end}}
+  </div>
+  {{else}}
+  <p><a href="{{.ListPath}}">all posts</a></p>
+  {{end}}
+  <ul class="post-list">
+    {{range .Posts}}
+    <li>
+      <a href="{{$.Namespace.Path}}/{{.Slug}}">{{.Title}}</a>
+      <span class="date">{{.CreatedAt.Format "2006-01-02"}}</span>
+      {{if .Tags}}
+      <span class="tags">
+        {{range .Tags}}<a href="{{$.Namespace.Path}}?tag={{.}}" class="tag">{{.}}</a>{{end}}
+      </span>
+      {{end}}
+    </li>
+    {{end}}
+  </ul>
+</section>
+{{end}}
+{{end}}

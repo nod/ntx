@@ -16,19 +16,37 @@ import (
 //
 // A site with a path (/posts) has its own route table, and is routed by what
 // follows the path, so neither the table nor the handlers see it there:
-// links and redirects add it back (basePath). Anything outside the path is
-// a plain 404.
+// links and redirects add it back (basePath).
+//
+// Namespaces other than the first can be anywhere on the hostname, next to
+// the path too. They are looked for first, and have a small table of their
+// own for what follows their route. Anything else outside the path is a
+// plain 404.
 func (h *Handler) Mount(r chi.Router) {
-	atRoot, underPath := h.routes(false), h.routes(true)
+	atRoot, underPath, inNamespace := h.routes(false), h.routes(true), h.namespaceRoutes()
 	r.Handle("/*", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		base := basePath(r)
-		if base == "" {
-			atRoot.ServeHTTP(w, r)
+		table, cut := atRoot, base
+		if base != "" {
+			table = underPath
+		}
+		if site := sitectx.From(r); site != nil {
+			if ns := routedNamespace(site, r.URL.Path); ns != nil {
+				table, cut = inNamespace, ns.Route
+				r = withNamespace(r, ns)
+			}
+		}
+		if cut == "" {
+			table.ServeHTTP(w, r)
 			return
 		}
-		r, ok := cutBase(r, base)
+		r, ok := cutBase(r, cut)
 		if !ok {
 			http.NotFound(w, r)
+			return
+		}
+		if base == "" {
+			table.ServeHTTP(w, r)
 			return
 		}
 		// The rest of the hostname is another server's. Browsers ask it for
@@ -36,8 +54,17 @@ func (h *Handler) Mount(r chi.Router) {
 		// an invite or a sign-in. Not "no-referrer": that also blanks the
 		// Origin header the cross-origin check may need.
 		w.Header().Set("Referrer-Policy", "strict-origin")
-		underPath.ServeHTTP(w, r)
+		table.ServeHTTP(w, r)
 	}))
+}
+
+// namespaceRoutes is the route table for what follows a namespace's route,
+// for every namespace but the first, whose pages are among routes'.
+func (h *Handler) namespaceRoutes() chi.Router {
+	r := chi.NewRouter()
+	r.Get("/", h.BlogIndex)
+	r.Get("/{slug}", h.BlogPost)
+	return r
 }
 
 // basePath is the path the request's site is served under, "" at the root
@@ -133,6 +160,13 @@ func (h *Handler) routes(underPath bool) chi.Router {
 		r.Post("/admin/members/{userID}/remove", h.MemberRemove)
 		r.Post("/admin/invites/{id}/cancel", h.InviteCancel)
 		r.Post("/admin/invites/{id}/regenerate", h.InviteRegenerate)
+		r.Get("/admin/namespaces", h.Namespaces)
+		r.Get("/admin/namespaces/new", h.NewNamespace)
+		r.Post("/admin/namespaces", h.CreateNamespace)
+		r.Get("/admin/namespaces/{id}", h.EditNamespace)
+		r.Post("/admin/namespaces/{id}", h.UpdateNamespace)
+		r.Get("/admin/namespaces/{id}/delete", h.DeleteNamespaceForm)
+		r.Post("/admin/namespaces/{id}/delete", h.DeleteNamespace)
 		r.Get("/admin/settings", h.Settings)
 		r.Post("/admin/settings", h.SettingsPost)
 	})

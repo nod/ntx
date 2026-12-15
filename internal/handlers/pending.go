@@ -70,7 +70,7 @@ func (h *Handler) pendingPage(w http.ResponseWriter, r *http.Request, site *mode
 		}
 		author = users[*rev.AuthorID]
 	}
-	h.adminStatus(w, r, status, "pending", map[string]any{
+	data := map[string]any{
 		"Post":     post,
 		"Pending":  rev,
 		"Author":   authorLabel(author),
@@ -78,7 +78,17 @@ func (h *Handler) pendingPage(w http.ResponseWriter, r *http.Request, site *mode
 		"Revision": rev.UpdatedAt.Format(time.RFC3339Nano),
 		"Version":  post.ContentUpdatedAt.Format(time.RFC3339Nano),
 		"Notice":   notice,
-	})
+	}
+	if len(site.Namespaces) > 1 {
+		data["From"], data["To"] = namespaceLabel(site, post.NamespaceID), namespaceLabel(site, rev.NamespaceID)
+	}
+	if rev.NamespaceID != post.NamespaceID {
+		if data["Landing"], err = h.landingOf(site, post.ID); err != nil {
+			h.serverError(w, err)
+			return
+		}
+	}
+	h.adminStatus(w, r, status, "pending", data)
 }
 
 func (h *Handler) PendingChanges(w http.ResponseWriter, r *http.Request) {
@@ -131,6 +141,7 @@ func (h *Handler) PublishChanges(w http.ResponseWriter, r *http.Request) {
 		// anything else (absent, unparseable) agrees to nothing.
 		overwrite, _ := time.Parse(time.RFC3339Nano, r.FormValue("confirm"))
 		err := h.posts(site).PublishPending(post.ID, seen, overwrite)
+		var v *models.ValidationError
 		switch {
 		case err == nil:
 			h.redirect(w, r, "/admin/posts")
@@ -142,6 +153,8 @@ func (h *Handler) PublishChanges(w http.ResponseWriter, r *http.Request) {
 			h.pendingPage(w, r, site, http.StatusConflict, post, notice)
 		case errors.Is(err, models.ErrRevisionChanged):
 			h.reviewConflict(w, r, site, post)
+		case errors.As(err, &v): // the post can't be where this moves it
+			h.pendingPage(w, r, site, http.StatusConflict, post, "Nothing was published: "+v.Msg+".")
 		default:
 			h.serverError(w, err)
 		}

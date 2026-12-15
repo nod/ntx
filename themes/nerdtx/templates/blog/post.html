@@ -10,7 +10,7 @@
       <time>{{.Post.CreatedAt.Format "2006-01-02"}}</time>
       {{if .Post.Tags}}
       <span class="tags">
-        {{range .Post.Tags}}<a href="{{$.BlogPath}}?tag={{.}}" class="tag">{{.}}</a>{{end}}
+        {{range .Post.Tags}}<a href="{{$.Namespace.Path}}?tag={{.}}" class="tag">{{.}}</a>{{end}}
       </span>
       {{end}}
     </div>
@@ -19,7 +19,7 @@
     {{.Rendered}}
   </div>
   <footer>
-    <a href="{{$.BlogPath}}">&larr; back to blog</a>
+    <a href="{{$.Namespace.Path}}">&larr; back to {{or .Namespace.Name "blog"}}</a>
   </footer>
 </article>
 {{end}}

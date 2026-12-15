@@ -7,7 +7,8 @@ sites created and managed in the browser and their look coming from themes you
 supply.
 
 One process can serve several websites, routed by Host header, each with its
-own content, sections and theme.
+own content, sections and theme. A site's posts can be in several places, such
+as `/blog` and `/projects`, each with its own list and landing page.
 
 Each site has its own people. A site signs them in with Google or Auth0, and
 access is by invitation only: site admins add people or send invite links, and

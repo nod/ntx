@@ -30,11 +30,14 @@ type Site struct {
 	// secret itself never leaves the store except through ProviderSecret.
 	ProviderSecretSet bool
 	Sections          []Section
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
+	// Namespaces are where the site's posts can be. The first is always
+	// there, at PostsRoute; the rest follow by name.
+	Namespaces []Namespace
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
-// Section is a URL namespace (/<slug>/<page>) backed by theme templates.
+// Section is a group of pages (/<slug>/<page>) backed by theme templates.
 type Section struct {
 	Slug  string         `json:"slug"`
 	Title string         `json:"title,omitempty"`
@@ -67,6 +70,7 @@ type dbSite struct {
 	Description      string
 	AboutSlug        string
 	Theme            string
+	PostsName        string // the first namespace's name
 	ProviderType     string
 	ProviderClientID string
 	ProviderDomain   string
@@ -105,8 +109,8 @@ type SiteStore struct{ db *gorm.DB }
 
 func NewSiteStore(db *gorm.DB) *SiteStore { return &SiteStore{db: db} }
 
-// List returns every site ordered by key, with sections and pages loaded in
-// position order.
+// List returns every site ordered by key, with namespaces, and sections and
+// pages in position order.
 func (s *SiteStore) List() ([]Site, error) {
 	var rows []dbSite
 	if err := s.db.Order("key").Find(&rows).Error; err != nil {
@@ -138,6 +142,11 @@ func (s *SiteStore) List() ([]Site, error) {
 		secsBySite[r.SiteID] = append(secsBySite[r.SiteID], Section{Slug: r.Slug, Title: r.Title, Vars: vars, Pages: pagesBySection[r.ID]})
 	}
 
+	namespaces, err := namespacesBySite(s.db)
+	if err != nil {
+		return nil, err
+	}
+
 	sites := make([]Site, len(rows))
 	for i, r := range rows {
 		sites[i] = Site{
@@ -145,7 +154,8 @@ func (s *SiteStore) List() ([]Site, error) {
 			Description: r.Description, AboutSlug: r.AboutSlug, Theme: r.Theme,
 			ProviderType: r.ProviderType, ProviderClientID: r.ProviderClientID, ProviderDomain: r.ProviderDomain,
 			ProviderSecretSet: len(r.ProviderClientSecretEnc) > 0,
-			Sections:          secsBySite[int64(r.ID)], CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+			Sections:          secsBySite[int64(r.ID)], Namespaces: siteNamespaces(&r, namespaces[int64(r.ID)]),
+			CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		}
 	}
 	return sites, nil
@@ -200,30 +210,7 @@ func normalizeSite(d *gorm.DB, site *Site, platformHostname string, excludeID in
 	if n > 0 {
 		return invalid("hostname %q is already used by another site", site.Hostname)
 	}
-	return refuseHiddenPosts(d, site, excludeID)
-}
-
-// refuseHiddenPosts refuses settings under which ntx's own pages would hide
-// posts the site (siteID, 0 for a new one) already has: see
-// validate.ReservedPostSlugs. Drafts count too, since they'd be hidden once
-// published.
-func refuseHiddenPosts(d *gorm.DB, site *Site, siteID int64) error {
-	if site.Path == "" {
-		return nil
-	}
-	var slugs []string
-	if err := d.Model(&dbPost{}).
-		Where("site_id = ? AND slug IN ?", siteID, validate.ReservedPostSlugs(site.AboutSlug)).
-		Order("slug").Pluck("slug", &slugs).Error; err != nil {
-		return err
-	}
-	if len(slugs) == 0 {
-		return nil
-	}
-	for i, slug := range slugs {
-		slugs[i] = fmt.Sprintf("%q", slug)
-	}
-	return invalid("ntx's own pages under %s would hide the posts with these slugs; change them first: %s", site.Path, strings.Join(slugs, ", "))
+	return nil
 }
 
 // Create validates and inserts site, setting its ID.
@@ -264,7 +251,12 @@ func (s *SiteStore) Create(site *Site, platformHostname string) error {
 // anyway, except that one from the root would still be sent to every other
 // app on the hostname.
 func (s *SiteStore) Update(site *Site, platformHostname string) error {
-	return updateSite(s.db, site, platformHostname)
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := updateSite(tx, site, platformHostname); err != nil {
+			return err
+		}
+		return checkSite(tx, site.ID)
+	})
 }
 
 // SaveSettings saves the fields a site's own settings page edits (name,
@@ -285,8 +277,26 @@ func (s *SiteStore) SaveSettings(site *Site, secs []Section, platformHostname st
 		if err := updateSite(tx, site, platformHostname); err != nil {
 			return err
 		}
-		return replaceSections(tx, site.ID, secs)
+		if err := replaceSections(tx, site.ID, secs); err != nil {
+			return err
+		}
+		return checkSite(tx, site.ID)
 	})
+}
+
+// checkSite is checkAddresses on the site as tx has left it. It comes after
+// the writes, so that only what's about to be committed counts. The caller
+// holds the site's row lock.
+func checkSite(tx *gorm.DB, id int64) error {
+	var site dbSite
+	if err := tx.First(&site, id).Error; err != nil {
+		return err
+	}
+	namespaces, err := loadNamespaces(tx, &site)
+	if err != nil {
+		return err
+	}
+	return checkAddresses(tx, &site, namespaces)
 }
 
 // lockSite reads a site's row and locks it until tx ends.
@@ -299,10 +309,12 @@ func lockSite(tx *gorm.DB, id int64) (*dbSite, error) {
 	return &cur, err
 }
 
+// updateSite writes site's fields. The caller runs checkSite before it
+// commits.
 func updateSite(d *gorm.DB, site *Site, platformHostname string) error {
 	return retryOnDuplicate(d, func(tx *gorm.DB) error {
-		// Locked before normalizeSite looks at the site's posts: a post
-		// being written (PostStore.checkSlug) is waited for and seen, and
+		// Locked before checkSite looks at the site's posts: a post
+		// being written (PostStore.checkPlace) is waited for and seen, and
 		// one that comes later waits and sees the new path.
 		cur, err := lockSite(tx, site.ID)
 		if err != nil {
@@ -348,7 +360,15 @@ func (s *SiteStore) SetSections(siteID int64, secs []Section) error {
 	if err := validateSections(secs); err != nil {
 		return err
 	}
-	return replaceSections(s.db, siteID, secs)
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if _, err := lockSite(tx, siteID); err != nil {
+			return err
+		}
+		if err := replaceSections(tx, siteID, secs); err != nil {
+			return err
+		}
+		return checkSite(tx, siteID)
+	})
 }
 
 func validateSections(secs []Section) error {

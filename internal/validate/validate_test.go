@@ -77,8 +77,22 @@ func TestEmail(t *testing.T) {
 	}
 }
 
+// A route is a path that must be there.
+func TestRoute(t *testing.T) {
+	for _, r := range []string{"", "projects", "/", "/projects/", "/a b", "/..", "/_all", "/admin", "/a/admin", "/index.html", "/a/index.html"} {
+		if err := Route(r); err == nil || !strings.Contains(err.Error(), "route") {
+			t.Errorf("Route(%q) = %v, want an error about the route", r, err)
+		}
+	}
+	for _, r := range []string{"/projects", "/work/talks", "/a.b_c-1"} {
+		if err := Route(r); err != nil {
+			t.Errorf("Route(%q): unexpected error: %v", r, err)
+		}
+	}
+}
+
 func TestPath(t *testing.T) {
-	for _, p := range []string{"posts", "/", "/posts/", "//posts", "/a//b", "/..", "/a/../b", "/.hidden", "/a b", "/a?b", "/a#b", "/a%20b", "/https://example.com", "/a\\b", "/é", "/_a", "/admin", "/a/admin", "/admin/a"} {
+	for _, p := range []string{"posts", "/", "/posts/", "//posts", "/a//b", "/..", "/a/../b", "/.hidden", "/a b", "/a?b", "/a#b", "/a%20b", "/https://example.com", "/a\\b", "/é", "/_a", "/admin", "/a/admin", "/admin/a", "/index.html", "/a/index.html/b"} {
 		if Path(p) == nil {
 			t.Errorf("Path(%q): expected error", p)
 		}

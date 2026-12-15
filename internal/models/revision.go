@@ -32,6 +32,8 @@ type Revision struct {
 	Title    string
 	Body     string
 	Tags     []string
+	// NamespaceID is where publishing the changes puts the post.
+	NamespaceID int64
 	// BaseUpdatedAt is the post's ContentUpdatedAt when the contributor
 	// started editing; kept when the revision is saved again.
 	BaseUpdatedAt time.Time
@@ -52,6 +54,7 @@ type dbRevision struct {
 	Title         string
 	Body          string
 	Tags          string // JSON array
+	NamespaceID   *int64 // nil: the first namespace
 	BaseUpdatedAt time.Time
 	// Written explicitly (see dbNow), never by GORM.
 	CreatedAt time.Time `gorm:"autoCreateTime:false"`
@@ -72,7 +75,7 @@ func toRevision(r dbRevision) (*Revision, error) {
 	}
 	return &Revision{
 		ID: int64(r.ID), PostID: r.PostID, AuthorID: r.AuthorID,
-		Title: r.Title, Body: r.Body, Tags: tags,
+		Title: r.Title, Body: r.Body, Tags: tags, NamespaceID: nsID(r.NamespaceID),
 		BaseUpdatedAt: r.BaseUpdatedAt, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 	}, nil
 }
@@ -163,13 +166,25 @@ func (s *PostStore) PendingIDs() (map[int64]bool, error) {
 	return m, nil
 }
 
-// SavePending stores authorID's edit to a live-once post as its pending
-// revision, replacing any earlier one. base is the post's UpdatedAt when
-// the edit started; it is recorded only when the revision is created.
-// The post itself is not touched.
-func (s *PostStore) SavePending(postID, authorID int64, title, body string, tags []string, base time.Time) (*Revision, error) {
+// PendingInto counts the pending changes that would move a post into
+// namespace ns.
+func (s *PostStore) PendingInto(ns int64) (int, error) {
+	var n int64
+	err := s.db.Model(&dbRevision{}).
+		Joins("JOIN posts ON posts.id = post_revisions.post_id AND posts.site_id = ?", s.siteID).
+		Where("COALESCE(post_revisions.namespace_id, 0) = ? AND COALESCE(posts.namespace_id, 0) <> ?", ns, ns).
+		Count(&n).Error
+	return int(n), err
+}
+
+// SavePending stores authorID's edit to a live-once post (its title, body,
+// tags and namespace) as the post's pending revision, replacing any earlier
+// one. base is the post's ContentUpdatedAt when the edit started; it is
+// recorded only when the revision is created. The post itself is not
+// touched.
+func (s *PostStore) SavePending(authorID int64, edit *Post, base time.Time) (*Revision, error) {
 	clean := []string{}
-	for _, t := range tags {
+	for _, t := range edit.Tags {
 		if t = strings.TrimSpace(t); t != "" {
 			clean = append(clean, t)
 		}
@@ -188,22 +203,25 @@ func (s *PostStore) SavePending(postID, authorID int64, title, body string, tags
 			}
 			return err
 		}
-		p, err := s.lockPostInSite(tx, postID)
+		p, err := s.lockPostInSite(tx, edit.ID)
 		if err != nil {
 			return err
 		}
 		if p.FirstPublishedAt == nil {
 			return ErrNotLiveOnce
 		}
-		existing, err := s.pendingOn(tx, postID)
+		if err := s.checkPlace(tx, edit.NamespaceID, p.Slug); err != nil {
+			return err
+		}
+		existing, err := s.pendingOn(tx, edit.ID)
 		if err != nil {
 			return err
 		}
 		now := dbNow()
 		if existing == nil {
 			saved = dbRevision{
-				PostID: postID, AuthorID: &authorID, Title: title, Body: body, Tags: string(tagJSON),
-				BaseUpdatedAt: base, CreatedAt: now, UpdatedAt: now,
+				PostID: edit.ID, AuthorID: &authorID, Title: edit.Title, Body: edit.Body, Tags: string(tagJSON),
+				NamespaceID: nsRef(edit.NamespaceID), BaseUpdatedAt: base, CreatedAt: now, UpdatedAt: now,
 			}
 			return tx.Create(&saved).Error
 		}
@@ -212,9 +230,11 @@ func (s *PostStore) SavePending(postID, authorID int64, title, body string, tags
 			now = existing.UpdatedAt.Add(time.Microsecond)
 		}
 		saved = *existing
-		saved.AuthorID, saved.Title, saved.Body, saved.Tags, saved.UpdatedAt = &authorID, title, body, string(tagJSON), now
+		saved.AuthorID, saved.Title, saved.Body, saved.Tags, saved.UpdatedAt = &authorID, edit.Title, edit.Body, string(tagJSON), now
+		saved.NamespaceID = nsRef(edit.NamespaceID)
 		return tx.Model(&dbRevision{}).Where("id = ?", existing.ID).Updates(map[string]any{
-			"author_id": authorID, "title": title, "body": body, "tags": string(tagJSON), "updated_at": now,
+			"author_id": authorID, "title": edit.Title, "body": edit.Body, "tags": string(tagJSON),
+			"namespace_id": saved.NamespaceID, "updated_at": now,
 		}).Error
 	})
 	if err != nil {
@@ -223,8 +243,8 @@ func (s *PostStore) SavePending(postID, authorID int64, title, body string, tags
 	return toRevision(saved)
 }
 
-// PublishPending copies postID's pending title, body and tags onto the
-// post and deletes the revision, in one transaction. seen is the
+// PublishPending copies postID's pending title, body, tags and namespace onto
+// the post and deletes the revision, in one transaction. seen is the
 // revision's UpdatedAt as shown to the admin: if it has changed since,
 // nothing happens (ErrRevisionChanged). If the post was edited after the
 // revision was started, nothing happens (ErrStale) unless overwrite is the
@@ -255,8 +275,15 @@ func (s *PostStore) PublishPending(postID int64, seen, overwrite time.Time) erro
 		if err != nil {
 			return err
 		}
+		fields := map[string]any{"title": rev.Title, "body": rev.Body, "content_updated_at": dbNow()}
+		if rev.NamespaceID != nsID(p.NamespaceID) {
+			if err := s.checkPlace(tx, rev.NamespaceID, p.Slug); err != nil {
+				return err
+			}
+			fields["namespace_id"], fields["is_landing"] = nsRef(rev.NamespaceID), false
+		}
 		target := dbPost{ID: p.ID}
-		if err := tx.Model(&target).Where("site_id = ?", s.siteID).Updates(map[string]any{"title": rev.Title, "body": rev.Body, "content_updated_at": dbNow()}).Error; err != nil {
+		if err := tx.Model(&target).Where("site_id = ?", s.siteID).Updates(fields).Error; err != nil {
 			return err
 		}
 		if err := tx.Model(&target).Association("Tags").Replace(tags); err != nil {

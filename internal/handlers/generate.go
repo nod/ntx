@@ -35,7 +35,8 @@ func (h *Handler) generateSite(site *models.Site, outDir string) error {
 	}
 
 	// The tree is served at the hostname's root, so a site with a path is
-	// written into that folder. It has no home page: its post list is there.
+	// written into that folder, and each other namespace into its own. Such
+	// a site has no home page: its post list is there.
 	if site.Path == "" {
 		if err := h.genPage(site, outDir, "/", "home.html", nil); err != nil {
 			return err
@@ -43,33 +44,8 @@ func (h *Handler) generateSite(site *models.Site, outDir string) error {
 	}
 	siteDir := filepath.Join(outDir, filepath.FromSlash(site.Path))
 
-	ps := h.posts(site)
-	posts, err := ps.List(true)
-	if err != nil {
-		return fmt.Errorf("listing posts: %w", err)
-	}
-	allTags, err := ps.AllTags()
-	if err != nil {
-		return fmt.Errorf("listing tags: %w", err)
-	}
-	if err := h.genPage(site, outDir, blogPath(site), "blog/index.html", map[string]interface{}{
-		"Posts":     posts,
-		"AllTags":   allTags,
-		"ActiveTag": "",
-	}); err != nil {
-		return err
-	}
-
-	for _, p := range posts {
-		post := p
-		rendered, err := renderMarkdown(post.Body, site.Path)
-		if err != nil {
-			return fmt.Errorf("rendering markdown for %s: %w", post.Slug, err)
-		}
-		if err := h.genPage(site, outDir, blogPath(site)+"/"+post.Slug, "blog/post.html", map[string]interface{}{
-			"Post":     &post,
-			"Rendered": rendered,
-		}); err != nil {
+	for i := range site.Namespaces {
+		if err := h.genNamespace(site, &site.Namespaces[i], outDir); err != nil {
 			return err
 		}
 	}
@@ -107,6 +83,49 @@ func (h *Handler) generateSite(site *models.Site, outDir string) error {
 
 	if err := h.copyImages(site, filepath.Join(siteDir, "media")); err != nil {
 		return fmt.Errorf("copying images: %w", err)
+	}
+	return nil
+}
+
+// genNamespace writes a namespace's pages: what BlogIndex and BlogPost
+// serve.
+func (h *Handler) genNamespace(site *models.Site, ns *models.Namespace, outDir string) error {
+	ps := h.posts(site)
+	landing, err := ps.LandingPost(ns.ID)
+	if err != nil {
+		return fmt.Errorf("reading the landing page of %s: %w", ns.Route, err)
+	}
+	list := ns.Route
+	if landing != nil {
+		list += "/" + models.AllSlug
+		p, err := h.landingPage(site, ns, landing)
+		if err != nil {
+			return fmt.Errorf("landing page of %s: %w", ns.Route, err)
+		}
+		if err := h.genPage(site, outDir, ns.Route, p.template, p.data); err != nil {
+			return err
+		}
+	}
+	p, err := h.listPage(site, ns, "", landing != nil)
+	if err != nil {
+		return fmt.Errorf("listing posts of %s: %w", ns.Route, err)
+	}
+	if err := h.genPage(site, outDir, list, p.template, p.data); err != nil {
+		return err
+	}
+
+	posts, err := ps.Listed(ns.ID, "")
+	if err != nil {
+		return fmt.Errorf("listing posts of %s: %w", ns.Route, err)
+	}
+	for i := range posts {
+		p, err := h.postPage(site, ns, &posts[i])
+		if err != nil {
+			return fmt.Errorf("post %s: %w", posts[i].Slug, err)
+		}
+		if err := h.genPage(site, outDir, ns.Route+"/"+posts[i].Slug, p.template, p.data); err != nil {
+			return err
+		}
 	}
 	return nil
 }

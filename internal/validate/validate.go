@@ -59,21 +59,38 @@ func Segment(s string) error {
 // end. It is matched against request paths as is and becomes a folder in
 // `ntx generate` output. No segment can be "admin": after a move from
 // /a/admin to /a, browsers would send the dead session cookie of /a/admin
-// ahead of the new one to every admin page.
+// ahead of the new one to every admin page. Nor can one be "index.html",
+// which would have to be a file and a folder in that output.
 func Path(p string) error {
 	if p == "" {
 		return nil
 	}
+	return urlPath("path", p, "/posts")
+}
+
+// Route validates a namespace's route. The rules are a site path's, except
+// that there must be one.
+func Route(r string) error {
+	if r == "" {
+		return fmt.Errorf("route must be set, e.g. \"/projects\"")
+	}
+	return urlPath("route", r, "/projects")
+}
+
+func urlPath(what, p, example string) error {
 	rest, ok := strings.CutPrefix(p, "/")
 	segs := strings.Split(rest, "/")
 	for _, seg := range segs {
 		ok = ok && segmentRe.MatchString(seg)
 	}
 	if !ok {
-		return fmt.Errorf("path %q must look like \"/posts\": after each slash, a letter or digit, then letters, digits, '.', '-' or '_'", p)
+		return fmt.Errorf("%s %q must look like %q: after each slash, a letter or digit, then letters, digits, '.', '-' or '_'", what, p, example)
 	}
 	if slices.Contains(segs, "admin") {
-		return fmt.Errorf("path %q can't contain \"admin\": that's where ntx's own admin pages are", p)
+		return fmt.Errorf("%s %q can't contain \"admin\": that's where ntx's own admin pages are", what, p)
+	}
+	if slices.Contains(segs, "index.html") {
+		return fmt.Errorf("%s %q can't contain \"index.html\": ntx generate writes files with that name", what, p)
 	}
 	return nil
 }
@@ -90,6 +107,11 @@ var ReservedSectionSlugs = map[string]bool{
 	"invite": true,
 	"media":  true,
 }
+
+// OwnPage reports whether ntx has pages of its own at seg, the first
+// segment below a site's path, whatever the site's settings. "blog" isn't
+// one: that's the first namespace of a site without a path.
+func OwnPage(seg string) bool { return seg != "blog" && ReservedSectionSlugs[seg] }
 
 // SectionSlug rejects a section slug that is not a single plain path
 // segment, or that collides with a built-in route.

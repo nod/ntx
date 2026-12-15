@@ -10,7 +10,7 @@
       <p>open-source tools, curriculum, and platforms built for students, teachers, and developers who like getting their hands dirty.</p>
       <div class="hero-links">
         <a href="{{$.BasePath}}/projects" class="btn btn-cream">projects</a>
-        <a href="{{$.BlogPath}}" class="btn btn-outline-cream">blog</a>
+        <a href="{{$.BlogPath}}" class="btn btn-outline-cream">{{or (index .Namespaces 0).Name "blog"}}</a>
       </div>
     </div>
     <div class="hero-logo">

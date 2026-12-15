@@ -1,16 +1,16 @@
 {{template "base.html" .}}
 
-{{define "title"}}blog — {{.SiteName}}{{end}}
+{{define "title"}}{{or .Namespace.Name "blog"}} — {{.SiteName}}{{end}}
 
 {{define "content"}}
 <section class="blog-index">
-  <h1>blog</h1>
+  <h1>{{or .Namespace.Name "blog"}}</h1>
 
   {{if .AllTags}}
   <div class="tag-filter">
-    <a href="{{$.BlogPath}}" class="tag{{if not .ActiveTag}} active{{end}}">all</a>
+    <a href="{{.ListPath}}" class="tag{{if not .ActiveTag}} active{{end}}">all</a>
     {{range .AllTags}}
-    <a href="{{$.BlogPath}}?tag={{.}}" class="tag{{if eq . $.ActiveTag}} active{{end}}">{{.}}</a>
+    <a href="{{$.Namespace.Path}}?tag={{.}}" class="tag{{if eq . $.ActiveTag}} active{{end}}">{{.}}</a>
     {{end}}
   </div>
   {{end}}
@@ -19,11 +19,11 @@
   <ul class="post-list">
     {{range .Posts}}
     <li>
-      <a href="{{$.BlogPath}}/{{.Slug}}">{{.Title}}</a>
+      <a href="{{$.Namespace.Path}}/{{.Slug}}">{{.Title}}</a>
       <span class="date">{{.CreatedAt.Format "2006-01-02"}}</span>
       {{if .Tags}}
       <span class="tags">
-        {{range .Tags}}<a href="{{$.BlogPath}}?tag={{.}}" class="tag">{{.}}</a>{{end}}
+        {{range .Tags}}<a href="{{$.Namespace.Path}}?tag={{.}}" class="tag">{{.}}</a>{{end}}
       </span>
       {{end}}
     </li>

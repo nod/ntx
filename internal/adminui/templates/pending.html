@@ -8,16 +8,25 @@
   <p class="muted">By {{.Author}}, saved {{.Pending.UpdatedAt.Format "2006-01-02 15:04"}}.</p>
   {{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
   {{if .Stale}}<p class="notice warn">This post was edited after these changes were started. Publishing them will overwrite those edits.</p>{{end}}
+  {{- with .Landing}}
+  <p class="notice warn">This is the landing page of {{.Label}}. These changes move it, so {{.Route}} shows the list of posts again.</p>
+  {{- end}}
   <div class="compare">
     <div>
       <h2>current</h2>
       <h3>{{.Post.Title}}</h3>
+      {{- with .From}}
+      <p class="muted">namespace: {{.}}</p>
+      {{- end}}
       <p class="muted">tags: {{join .Post.Tags ", "}}</p>
       <pre class="body">{{.Post.Body}}</pre>
     </div>
     <div>
       <h2>pending</h2>
       <h3>{{.Pending.Title}}</h3>
+      {{- with .To}}
+      <p class="muted">namespace: {{.}}</p>
+      {{- end}}
       <p class="muted">tags: {{join .Pending.Tags ", "}}</p>
       <pre class="body">{{.Pending.Body}}</pre>
     </div>

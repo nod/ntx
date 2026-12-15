@@ -282,6 +282,7 @@ func TestAdminLinksStayUnderPath(t *testing.T) {
 		u := e.member("w2@x.io", models.RoleContributor, false)
 		post := e.authored(u, "live", true)
 		e.pending(e.siteA.ID, u, post, "Pending")
+		work := itoa(e.addNS("Work", "/work"))
 		inv, token, err := e.invites.Create(e.siteA.ID, "i@x.io", models.RoleContributor, false, 0, time.Now())
 		if err != nil {
 			t.Fatal(err)
@@ -299,6 +300,7 @@ func TestAdminLinksStayUnderPath(t *testing.T) {
 			"/admin/logout", "/admin/posts", "/admin/posts/new", id, id + "/edit", id + "/pending", id + "/pending/publish", id + "/pending/discard",
 			"/admin/media", "/admin/members", "/admin/members/invite",
 			"/admin/invites/" + itoa(inv.ID) + "/regenerate", "/admin/invites/" + itoa(inv.ID) + "/cancel", "/admin/settings",
+			"/admin/namespaces", "/admin/namespaces/new", "/admin/namespaces/0", "/admin/namespaces/" + work, "/admin/namespaces/" + work + "/delete",
 			"/admin/platform/sites", "/admin/platform/sites/new", "/admin/platform/sites/a", "/admin/platform/sites/a/delete",
 			"/admin/platform/users", "/admin/platform/users/" + itoa(u.ID), "/admin/platform/users/" + itoa(u.ID) + "/memberships",
 			"/admin/platform/users/" + itoa(u.ID) + "/memberships/a/remove", "/admin/platform/users/" + itoa(u.ID) + "/revoke", "/admin/platform/users/" + itoa(u.ID) + "/delete",
