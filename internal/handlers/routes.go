@@ -2,19 +2,94 @@ package handlers
 
 import (
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/nod/ntx/internal/adminui"
+	"github.com/nod/ntx/internal/sitectx"
 )
 
-// Mount registers every route on r. Host resolution and session loading
-// are the caller's middleware (see server.New); this is only the table.
+// Mount serves every route on r. Host resolution and session loading are
+// the caller's middleware (see server.New).
+//
+// A site with a path (/posts) has its own route table, and is routed by what
+// follows the path, so neither the table nor the handlers see it there:
+// links and redirects add it back (basePath). Anything outside the path is
+// a plain 404.
 func (h *Handler) Mount(r chi.Router) {
-	r.Get("/", h.Home)
+	atRoot, underPath := h.routes(false), h.routes(true)
+	r.Handle("/*", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		base := basePath(r)
+		if base == "" {
+			atRoot.ServeHTTP(w, r)
+			return
+		}
+		r, ok := cutBase(r, base)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		underPath.ServeHTTP(w, r)
+	}))
+}
+
+// basePath is the path the request's site is served under, "" at the root
+// and on the platform host. Every URL ntx hands out on the site starts
+// with it.
+func basePath(r *http.Request) string {
+	if site := sitectx.From(r); site != nil {
+		return site.Path
+	}
+	return ""
+}
+
+// cutBase returns a copy of r with base cut off the front of its URL's
+// path, or r and false if the path isn't base or below it. base itself and
+// base with a slash both become "/".
+func cutBase(r *http.Request, base string) (*http.Request, bool) {
+	cut := func(p string) (string, bool) {
+		rest, ok := strings.CutPrefix(p, base)
+		if rest == "" {
+			rest = "/"
+		}
+		return rest, ok && rest[0] == '/'
+	}
+	path, ok := cut(r.URL.Path)
+	if !ok {
+		return r, false
+	}
+	// Set only when the path has unusual escapes; chi routes by it then.
+	raw := r.URL.RawPath
+	if raw != "" {
+		if raw, ok = cut(raw); !ok {
+			return r, false
+		}
+	}
+	r2 := new(http.Request)
+	*r2 = *r
+	r2.URL = new(url.URL)
+	*r2.URL = *r.URL
+	r2.URL.Path, r2.URL.RawPath = path, raw
+	return r2, true
+}
+
+// routes is the route table: for a site at the root, or for what follows
+// the path of a site that has one. They differ only in where posts are:
+// under /blog, or at the path itself. There, posts sit next to the fixed
+// routes, whose first segments validate.ReservedPostSlugs keeps free.
+func (h *Handler) routes(underPath bool) chi.Router {
+	r := chi.NewRouter()
+	if underPath {
+		r.Get("/", h.BlogIndex)
+		r.Get("/{slug}", h.BlogPost)
+	} else {
+		r.Get("/", h.Home)
+		r.Get("/blog", h.BlogIndex)
+		r.Get("/blog/{slug}", h.BlogPost)
+	}
 	r.Get("/about", h.About)
-	r.Get("/blog", h.BlogIndex)
-	r.Get("/blog/{slug}", h.BlogPost)
 	r.Get("/static/*", h.Static)
 	r.Get("/media/{name}", h.Media)
 
@@ -80,4 +155,5 @@ func (h *Handler) Mount(r chi.Router) {
 	// /static/* and /admin/... keep precedence, and reserved section slugs
 	// keep sections from colliding with them.
 	r.Get("/{section}/{page}", h.Section)
+	return r
 }

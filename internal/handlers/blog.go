@@ -56,24 +56,29 @@ func (h *Handler) BlogIndex(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) BlogPost(w http.ResponseWriter, r *http.Request) {
 	h.serve(w, r, func(w http.ResponseWriter, r *http.Request, site *models.Site) {
-		post, err := h.posts(site).GetBySlug(chi.URLParam(r, "slug"))
-		if err != nil {
-			h.serverError(w, err)
-			return
-		}
-		if post == nil || !post.Published {
-			h.notFound(w)
-			return
-		}
-		rendered, err := renderMarkdown(post.Body)
-		if err != nil {
-			h.serverError(w, err)
-			return
-		}
-		h.render(w, site, "blog/post.html", map[string]interface{}{
-			"Post":     post,
-			"Rendered": rendered,
-		})
+		h.showPost(w, site, chi.URLParam(r, "slug"))
+	})
+}
+
+// showPost writes site's published post with this slug, or a 404.
+func (h *Handler) showPost(w http.ResponseWriter, site *models.Site, slug string) {
+	post, err := h.posts(site).GetBySlug(slug)
+	if err != nil {
+		h.serverError(w, err)
+		return
+	}
+	if post == nil || !post.Published {
+		h.notFound(w)
+		return
+	}
+	rendered, err := renderMarkdown(post.Body)
+	if err != nil {
+		h.serverError(w, err)
+		return
+	}
+	h.render(w, site, "blog/post.html", map[string]interface{}{
+		"Post":     post,
+		"Rendered": rendered,
 	})
 }
 

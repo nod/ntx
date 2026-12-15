@@ -186,10 +186,32 @@ func (e *env) doWith(method, host, path string, form url.Values, cookies ...*htt
 	return rec
 }
 
+// base is the path the site on host is served under; "" at the root and on
+// the platform host.
+func (e *env) base(host string) string {
+	if s := e.reg.ByHost(host); s != nil {
+		return s.Path
+	}
+	return ""
+}
+
+// setPath serves site A under path.
+func (e *env) setPath(path string) {
+	e.t.Helper()
+	e.siteA.Path = path
+	if err := e.sites.Update(e.siteA, platformHost); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := e.reg.Reload(); err != nil {
+		e.t.Fatal(err)
+	}
+	e.siteA = e.reg.ByHost("a.example.com")
+}
+
 // login signs root in on host and returns the session cookie.
 func (e *env) login(host string) *http.Cookie {
 	e.t.Helper()
-	rec := e.do(http.MethodPost, host, "/admin/login", url.Values{"username": {"root"}, "password": {e.rootPass}}, nil)
+	rec := e.do(http.MethodPost, host, e.base(host)+"/admin/login", url.Values{"username": {"root"}, "password": {e.rootPass}}, nil)
 	if rec.Code != http.StatusSeeOther {
 		e.t.Fatalf("root login on %s: status %d, body %s", host, rec.Code, rec.Body.String())
 	}
@@ -218,9 +240,9 @@ func (e *env) startSSO(host string, id ssotest.Identity, invite string) (flow *h
 	e.fake.SetNext(id)
 	var rec *httptest.ResponseRecorder
 	if invite != "" {
-		rec = e.do(http.MethodPost, host, "/auth/start", url.Values{"invite": {invite}}, nil)
+		rec = e.do(http.MethodPost, host, e.base(host)+"/auth/start", url.Values{"invite": {invite}}, nil)
 	} else {
-		rec = e.do(http.MethodGet, host, "/auth/start", nil, nil)
+		rec = e.do(http.MethodGet, host, e.base(host)+"/auth/start", nil, nil)
 	}
 	if rec.Code != http.StatusFound {
 		e.t.Fatalf("/auth/start on %s: status %d, body %s", host, rec.Code, rec.Body.String())
