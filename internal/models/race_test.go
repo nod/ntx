@@ -46,5 +46,7 @@ func begin(t *testing.T, d *gorm.DB) *gorm.DB {
 	if tx.Error != nil {
 		t.Fatal(tx.Error)
 	}
+	// Left open by a failing test, it would block dropping the schema.
+	t.Cleanup(func() { tx.Rollback() })
 	return tx
 }
