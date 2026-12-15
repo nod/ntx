@@ -23,6 +23,11 @@ type Namespace struct {
 	Route string // from the top of the domain, unlike a section: "/projects"
 }
 
+// AllSlug is what follows a namespace's route in the address of its full
+// list, for when a landing page has the route. It isn't a valid slug, so no
+// post can be there, and no route either.
+const AllSlug = "_all"
+
 func (n Namespace) First() bool { return n.ID == 0 }
 
 // Label is what admin pages call the namespace. An unnamed one goes by the

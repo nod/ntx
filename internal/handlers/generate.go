@@ -52,7 +52,7 @@ func (h *Handler) generateSite(site *models.Site, outDir string) error {
 	if err != nil {
 		return fmt.Errorf("listing tags: %w", err)
 	}
-	if err := h.genPage(site, outDir, blogPath(site), "blog/index.html", map[string]interface{}{
+	if err := h.genPage(site, outDir, site.PostsRoute(), "blog/index.html", map[string]interface{}{
 		"Posts":     posts,
 		"AllTags":   allTags,
 		"ActiveTag": "",
@@ -66,7 +66,7 @@ func (h *Handler) generateSite(site *models.Site, outDir string) error {
 		if err != nil {
 			return fmt.Errorf("rendering markdown for %s: %w", post.Slug, err)
 		}
-		if err := h.genPage(site, outDir, blogPath(site)+"/"+post.Slug, "blog/post.html", map[string]interface{}{
+		if err := h.genPage(site, outDir, site.PostsRoute()+"/"+post.Slug, "blog/post.html", map[string]interface{}{
 			"Post":     &post,
 			"Rendered": rendered,
 		}); err != nil {

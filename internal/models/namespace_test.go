@@ -334,3 +334,14 @@ func (f *nsFixture) publishEdit(p *Post, ns int64) error {
 	}
 	return f.ps.PublishPending(p.ID, r.UpdatedAt, time.Time{})
 }
+
+// Nothing can be at the address of a namespace's full list.
+func TestAllSlugIsFree(t *testing.T) {
+	f := newNamespaces(t)
+	if err := f.ps.Create(&Post{Slug: AllSlug, Title: "T", Body: ".", NamespaceID: f.projects}); err == nil {
+		t.Error("a post can have the slug " + AllSlug)
+	}
+	if err := f.sites.CreateNamespace(f.a.ID, &Namespace{Name: "All", Route: "/projects/" + AllSlug}); !isValidation(err) {
+		t.Errorf("a namespace can be at /projects/%s: %v", AllSlug, err)
+	}
+}

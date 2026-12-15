@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"fmt"
 	"html/template"
 	"net/http"
 	"path/filepath"
@@ -64,36 +65,61 @@ func underBase(dest []byte, basePath string) []byte {
 	return append([]byte(basePath), dest...)
 }
 
+// BlogIndex answers a namespace's route: its landing page if it has one,
+// otherwise the list of its posts. With ?tag= it's always the list.
 func (h *Handler) BlogIndex(w http.ResponseWriter, r *http.Request) {
 	h.serve(w, r, func(w http.ResponseWriter, r *http.Request, site *models.Site) {
-		ps := h.posts(site)
-		tag := r.URL.Query().Get("tag")
-		posts, err := ps.Listed(0, tag)
+		ns, tag := namespaceOf(r, site), r.URL.Query().Get("tag")
+		landing, err := h.posts(site).LandingPost(ns.ID)
 		if err != nil {
 			h.serverError(w, err)
 			return
 		}
-		allTags, err := ps.AllTags(0)
+		if landing != nil && tag == "" {
+			p, err := h.landingPage(site, ns, landing)
+			h.renderPage(w, site, p, err)
+			return
+		}
+		p, err := h.listPage(site, ns, tag, landing != nil)
+		h.renderPage(w, site, p, err)
+	})
+}
+
+// BlogAll is where the full list is while a landing page has the route.
+// Otherwise it leads to the route; on a site that has neither landing page
+// nor other namespaces, it's as if there were no such page.
+func (h *Handler) BlogAll(w http.ResponseWriter, r *http.Request) {
+	h.serve(w, r, func(w http.ResponseWriter, r *http.Request, site *models.Site) {
+		ns := namespaceOf(r, site)
+		landing, err := h.posts(site).LandingPost(ns.ID)
 		if err != nil {
 			h.serverError(w, err)
 			return
 		}
-		h.render(w, site, "blog/index.html", map[string]interface{}{
-			"Posts":     posts,
-			"AllTags":   allTags,
-			"ActiveTag": tag,
-		})
+		if landing != nil {
+			p, err := h.listPage(site, ns, r.URL.Query().Get("tag"), true)
+			h.renderPage(w, site, p, err)
+			return
+		}
+		if len(site.Namespaces) == 1 {
+			h.notFound(w)
+			return
+		}
+		http.Redirect(w, r, ns.Route, http.StatusFound)
 	})
 }
 
 func (h *Handler) BlogPost(w http.ResponseWriter, r *http.Request) {
 	h.serve(w, r, func(w http.ResponseWriter, r *http.Request, site *models.Site) {
-		h.showPost(w, site, chi.URLParam(r, "slug"))
+		h.showPost(w, r, site, namespaceOf(r, site), chi.URLParam(r, "slug"))
 	})
 }
 
-// showPost writes site's published post with this slug, or a 404.
-func (h *Handler) showPost(w http.ResponseWriter, site *models.Site, slug string) {
+// showPost writes site's published post with this slug, or a 404. A post
+// has one address: if it's in another namespace, or it's a landing page,
+// the answer is a redirect there. Not a permanent one, as posts can move
+// back.
+func (h *Handler) showPost(w http.ResponseWriter, r *http.Request, site *models.Site, ns *models.Namespace, slug string) {
 	post, err := h.posts(site).GetBySlug(slug)
 	if err != nil {
 		h.serverError(w, err)
@@ -103,15 +129,25 @@ func (h *Handler) showPost(w http.ResponseWriter, site *models.Site, slug string
 		h.notFound(w)
 		return
 	}
-	rendered, err := renderMarkdown(post.Body, site.Path)
-	if err != nil {
-		h.serverError(w, err)
+	if post.Landing || post.NamespaceID != ns.ID {
+		to := postPath(site, post)
+		if to == "" {
+			h.notFound(w)
+			return
+		}
+		http.Redirect(w, r, to, http.StatusFound)
 		return
 	}
-	h.render(w, site, "blog/post.html", map[string]interface{}{
-		"Post":     post,
-		"Rendered": rendered,
-	})
+	p, err := h.postPage(site, ns, post)
+	h.renderPage(w, site, p, err)
+}
+
+func (h *Handler) renderPage(w http.ResponseWriter, site *models.Site, p *page, err error) {
+	if err != nil {
+		h.serverError(w, fmt.Errorf("site %q: %w", site.Key, err))
+		return
+	}
+	h.render(w, site, p.template, p.data)
 }
 
 // Static serves /static/* from the site's theme.
