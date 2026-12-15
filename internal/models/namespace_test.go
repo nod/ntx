@@ -318,6 +318,10 @@ func TestLandingEnds(t *testing.T) {
 			if err != nil || (got != nil) != tc.kept {
 				t.Errorf("LandingPost = %+v, %v; want kept %v", got, err, tc.kept)
 			}
+			all, err := f.ps.LandingPosts()
+			if err != nil || len(all) > 0 != tc.kept {
+				t.Errorf("LandingPosts = %+v, %v; a post that moved takes its place nowhere", all, err)
+			}
 		})
 	}
 }
