@@ -68,18 +68,12 @@ func (h *Handler) BlogIndex(w http.ResponseWriter, r *http.Request) {
 	h.serve(w, r, func(w http.ResponseWriter, r *http.Request, site *models.Site) {
 		ps := h.posts(site)
 		tag := r.URL.Query().Get("tag")
-		var posts []models.Post
-		var err error
-		if tag != "" {
-			posts, err = ps.ListByTag(tag)
-		} else {
-			posts, err = ps.List(true)
-		}
+		posts, err := ps.Listed(0, tag)
 		if err != nil {
 			h.serverError(w, err)
 			return
 		}
-		allTags, err := ps.AllTags()
+		allTags, err := ps.AllTags(0)
 		if err != nil {
 			h.serverError(w, err)
 			return

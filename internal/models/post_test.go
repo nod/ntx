@@ -94,7 +94,7 @@ func TestList(t *testing.T) {
 	}
 }
 
-func TestListByTag(t *testing.T) {
+func TestListedByTag(t *testing.T) {
 	s := newTestDB(t)
 
 	p1 := &Post{Slug: "a", Title: "A", Body: ".", Published: true, Tags: []string{"go"}}
@@ -106,7 +106,7 @@ func TestListByTag(t *testing.T) {
 		}
 	}
 
-	goPosts, err := s.ListByTag("go")
+	goPosts, err := s.Listed(0, "go")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestTagDeduplication(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	all, err := s.AllTags()
+	all, err := s.AllTags(0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +278,7 @@ func TestTagNameUniquePerSiteNotGlobally(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	aTags, err := siteA.AllTags()
+	aTags, err := siteA.AllTags(0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +286,7 @@ func TestTagNameUniquePerSiteNotGlobally(t *testing.T) {
 		t.Errorf("expected site A to see exactly the tag \"shared\", got %v", aTags)
 	}
 
-	bTags, err := siteB.AllTags()
+	bTags, err := siteB.AllTags(0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +392,7 @@ func TestAllTagsOnlyFromPublishedPosts(t *testing.T) {
 	if err := s.Create(&Post{Slug: "live", Title: "L", Body: ".", Published: true, Tags: []string{"go"}}); err != nil {
 		t.Fatal(err)
 	}
-	tags, err := s.AllTags()
+	tags, err := s.AllTags(0)
 	if err != nil {
 		t.Fatal(err)
 	}

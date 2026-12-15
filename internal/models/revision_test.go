@@ -52,7 +52,7 @@ func TestSavePendingRefusesNeverPublished(t *testing.T) {
 		t.Fatal(err)
 	}
 	d = mustGet(t, ps, d.ID)
-	if _, err := ps.SavePending(d.ID, u.ID, "New", "nb", nil, d.ContentUpdatedAt); !errors.Is(err, ErrNotLiveOnce) {
+	if _, err := ps.SavePending(u.ID, &Post{ID: d.ID, Title: "New", Body: "nb"}, d.ContentUpdatedAt); !errors.Is(err, ErrNotLiveOnce) {
 		t.Fatalf("SavePending on a draft = %v, want ErrNotLiveOnce", err)
 	}
 	if r, err := ps.GetPending(d.ID); r != nil || err != nil {
@@ -65,7 +65,7 @@ func TestSavePendingLeavesPostAlone(t *testing.T) {
 	u := f.person(t, "w@x.io")
 	ps := NewPostStore(f.db).ForSite(f.a.ID)
 	p := livePost(t, ps, u, "live", true, "old")
-	if _, err := ps.SavePending(p.ID, u.ID, "New", "nb", []string{" new ", ""}, p.ContentUpdatedAt); err != nil {
+	if _, err := ps.SavePending(u.ID, &Post{ID: p.ID, Title: "New", Body: "nb", Tags: []string{" new ", ""}}, p.ContentUpdatedAt); err != nil {
 		t.Fatal(err)
 	}
 	got := mustGet(t, ps, p.ID)
@@ -80,7 +80,7 @@ func TestSavePendingLeavesPostAlone(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(ids, map[int64]bool{p.ID: true}) {
 		t.Fatalf("PendingIDs = %v, %v", ids, err)
 	}
-	tags, _ := ps.AllTags()
+	tags, _ := ps.AllTags(0)
 	if slices.Contains(tags, "new") {
 		t.Fatalf("a pending tag is public: %v", tags)
 	}
@@ -94,11 +94,11 @@ func TestSavePendingOverwrites(t *testing.T) {
 	u := f.person(t, "w@x.io")
 	ps := NewPostStore(f.db).ForSite(f.a.ID)
 	p := livePost(t, ps, u, "live", true)
-	if _, err := ps.SavePending(p.ID, u.ID, "First", "b", nil, p.ContentUpdatedAt); err != nil {
+	if _, err := ps.SavePending(u.ID, &Post{ID: p.ID, Title: "First", Body: "b"}, p.ContentUpdatedAt); err != nil {
 		t.Fatal(err)
 	}
 	first := mustPending(t, ps, p.ID)
-	if _, err := ps.SavePending(p.ID, u.ID, "Second", "b", nil, p.ContentUpdatedAt.Add(1e9)); err != nil {
+	if _, err := ps.SavePending(u.ID, &Post{ID: p.ID, Title: "Second", Body: "b"}, p.ContentUpdatedAt.Add(1e9)); err != nil {
 		t.Fatal(err)
 	}
 	second := mustPending(t, ps, p.ID)
@@ -118,7 +118,7 @@ func TestPendingNotStaleWhenUntouched(t *testing.T) {
 	u := f.person(t, "w@x.io")
 	ps := NewPostStore(f.db).ForSite(f.a.ID)
 	p := livePost(t, ps, u, "live", true)
-	if _, err := ps.SavePending(p.ID, u.ID, "New", "nb", nil, p.ContentUpdatedAt); err != nil {
+	if _, err := ps.SavePending(u.ID, &Post{ID: p.ID, Title: "New", Body: "nb"}, p.ContentUpdatedAt); err != nil {
 		t.Fatal(err)
 	}
 	if r := mustPending(t, ps, p.ID); r.Stale(mustGet(t, ps, p.ID)) {
@@ -139,7 +139,7 @@ func TestPublishPendingCopiesContent(t *testing.T) {
 		u := f.person(t, "w@x.io")
 		ps := NewPostStore(f.db).ForSite(f.a.ID)
 		p := livePost(t, ps, u, "live", published, "t1")
-		r, err := ps.SavePending(p.ID, u.ID, "New", "nb", []string{"t2"}, p.ContentUpdatedAt)
+		r, err := ps.SavePending(u.ID, &Post{ID: p.ID, Title: "New", Body: "nb", Tags: []string{"t2"}}, p.ContentUpdatedAt)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -162,7 +162,7 @@ func TestPublishPendingStale(t *testing.T) {
 	u := f.person(t, "w@x.io")
 	ps := NewPostStore(f.db).ForSite(f.a.ID)
 	p := livePost(t, ps, u, "live", true)
-	if _, err := ps.SavePending(p.ID, u.ID, "New", "nb", nil, p.ContentUpdatedAt); err != nil {
+	if _, err := ps.SavePending(u.ID, &Post{ID: p.ID, Title: "New", Body: "nb"}, p.ContentUpdatedAt); err != nil {
 		t.Fatal(err)
 	}
 	r := mustPending(t, ps, p.ID)
@@ -190,11 +190,11 @@ func TestPublishPendingRefusesNewerRevision(t *testing.T) {
 	u := f.person(t, "w@x.io")
 	ps := NewPostStore(f.db).ForSite(f.a.ID)
 	p := livePost(t, ps, u, "live", true)
-	if _, err := ps.SavePending(p.ID, u.ID, "First", "b", nil, p.ContentUpdatedAt); err != nil {
+	if _, err := ps.SavePending(u.ID, &Post{ID: p.ID, Title: "First", Body: "b"}, p.ContentUpdatedAt); err != nil {
 		t.Fatal(err)
 	}
 	rev1 := mustPending(t, ps, p.ID)
-	if _, err := ps.SavePending(p.ID, u.ID, "Second", "b", nil, p.ContentUpdatedAt); err != nil {
+	if _, err := ps.SavePending(u.ID, &Post{ID: p.ID, Title: "Second", Body: "b"}, p.ContentUpdatedAt); err != nil {
 		t.Fatal(err)
 	}
 	rev2 := mustPending(t, ps, p.ID)
@@ -227,7 +227,7 @@ func TestPendingScopedToSite(t *testing.T) {
 	u := f.person(t, "w@x.io")
 	ps := NewPostStore(f.db).ForSite(f.a.ID)
 	p := livePost(t, ps, u, "live", true)
-	if _, err := ps.SavePending(p.ID, u.ID, "New", "nb", nil, p.ContentUpdatedAt); err != nil {
+	if _, err := ps.SavePending(u.ID, &Post{ID: p.ID, Title: "New", Body: "nb"}, p.ContentUpdatedAt); err != nil {
 		t.Fatal(err)
 	}
 	r := mustPending(t, ps, p.ID)
@@ -238,7 +238,7 @@ func TestPendingScopedToSite(t *testing.T) {
 	if ids, _ := other.PendingIDs(); len(ids) != 0 {
 		t.Fatalf("site B's PendingIDs = %v", ids)
 	}
-	if _, err := other.SavePending(p.ID, u.ID, "B", "b", nil, p.ContentUpdatedAt); err == nil {
+	if _, err := other.SavePending(u.ID, &Post{ID: p.ID, Title: "B", Body: "b"}, p.ContentUpdatedAt); err == nil {
 		t.Fatal("site B saved a revision onto site A's post")
 	}
 	if err := other.PublishPending(p.ID, r.UpdatedAt, p.ContentUpdatedAt); err == nil {
@@ -262,7 +262,7 @@ func TestRevisionCascadesAndOrphans(t *testing.T) {
 	gone := livePost(t, ps, u, "gone", true)
 	kept := livePost(t, ps, u, "kept", true)
 	for _, p := range []*Post{gone, kept} {
-		if _, err := ps.SavePending(p.ID, u.ID, "New", "nb", nil, p.ContentUpdatedAt); err != nil {
+		if _, err := ps.SavePending(u.ID, &Post{ID: p.ID, Title: "New", Body: "nb"}, p.ContentUpdatedAt); err != nil {
 			t.Fatal(err)
 		}
 	}

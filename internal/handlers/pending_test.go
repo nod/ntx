@@ -23,7 +23,7 @@ func (e *env) pending(siteID int64, u *models.User, post *models.Post, title str
 	if err != nil || p == nil {
 		e.t.Fatalf("GetByID: %v %v", p, err)
 	}
-	if _, err := ps.SavePending(p.ID, u.ID, title, "pending body", tags, p.ContentUpdatedAt); err != nil {
+	if _, err := ps.SavePending(u.ID, &models.Post{ID: p.ID, Title: title, Body: "pending body", Tags: tags}, p.ContentUpdatedAt); err != nil {
 		e.t.Fatal(err)
 	}
 	rev, err := ps.GetPending(p.ID)

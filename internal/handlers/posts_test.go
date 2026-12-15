@@ -208,7 +208,7 @@ func TestEditorPendingNotices(t *testing.T) {
 	me := e.member("me@x.io", models.RoleContributor, false)
 	p := e.authored(me, "live", true)
 	p, _ = e.posts.ForSite(e.siteA.ID).GetByID(p.ID)
-	if _, err := e.posts.ForSite(e.siteA.ID).SavePending(p.ID, me.ID, "Pending", "b", nil, p.ContentUpdatedAt); err != nil {
+	if _, err := e.posts.ForSite(e.siteA.ID).SavePending(me.ID, &models.Post{ID: p.ID, Title: "Pending", Body: "b"}, p.ContentUpdatedAt); err != nil {
 		t.Fatal(err)
 	}
 	editPath := "/admin/posts/" + itoa(p.ID) + "/edit"

@@ -19,7 +19,7 @@ func pendingFixture(t *testing.T) (*peopleFixture, *PostStore, *User, *Post, *Re
 	u := f.person(t, "w@x.io")
 	ps := NewPostStore(f.db).ForSite(f.a.ID)
 	p := livePost(t, ps, u, "live", true)
-	if _, err := ps.SavePending(p.ID, u.ID, "Pending", "pb", nil, p.ContentUpdatedAt); err != nil {
+	if _, err := ps.SavePending(u.ID, &Post{ID: p.ID, Title: "Pending", Body: "pb"}, p.ContentUpdatedAt); err != nil {
 		t.Fatal(err)
 	}
 	return f, ps, u, p, mustPending(t, ps, p.ID)
@@ -97,7 +97,7 @@ func TestSavePendingDuringPublishIsKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := whileOpen(t, tx, true, func() error {
-		_, err := ps.SavePending(p.ID, u.ID, "Second", "sb", nil, p.ContentUpdatedAt)
+		_, err := ps.SavePending(u.ID, &Post{ID: p.ID, Title: "Second", Body: "sb"}, p.ContentUpdatedAt)
 		return err
 	})
 	if err != nil {
@@ -127,7 +127,7 @@ func TestSimultaneousFirstSaves(t *testing.T) {
 		errs := make(chan error, 2)
 		for _, title := range []string{"One", "Two"} {
 			go func() {
-				_, err := ps.SavePending(p.ID, u.ID, title, "b", nil, p.ContentUpdatedAt)
+				_, err := ps.SavePending(u.ID, &Post{ID: p.ID, Title: title, Body: "b"}, p.ContentUpdatedAt)
 				errs <- err
 			}()
 		}
@@ -159,7 +159,7 @@ func TestPublishesWithNewTagsInOppositeOrder(t *testing.T) {
 		var ids [2]int64
 		for i, tags := range [][]string{names, reversed} {
 			p := livePost(t, ps, u, fmt.Sprintf("r%d-p%d", round, i), true)
-			if _, err := ps.SavePending(p.ID, u.ID, "New", "b", tags, p.ContentUpdatedAt); err != nil {
+			if _, err := ps.SavePending(u.ID, &Post{ID: p.ID, Title: "New", Body: "b", Tags: tags}, p.ContentUpdatedAt); err != nil {
 				t.Fatal(err)
 			}
 			ids[i], seen[i] = p.ID, mustPending(t, ps, p.ID).UpdatedAt
@@ -198,7 +198,7 @@ func TestDeleteAuthorWhileSavingPending(t *testing.T) {
 	mustExec(t, tx.Model(&dbPost{}).Where("id = ?", p.ID).Update("slug", "held"))
 	saved := make(chan error, 1)
 	go func() {
-		_, err := ps.SavePending(p.ID, u.ID, "Mine", "b", nil, p.ContentUpdatedAt)
+		_, err := ps.SavePending(u.ID, &Post{ID: p.ID, Title: "Mine", Body: "b"}, p.ContentUpdatedAt)
 		saved <- err
 	}()
 	dbtest.AwaitBlockedN(t, tx, 1)
@@ -224,7 +224,7 @@ func TestDeleteSiteWhilePublishingNewTag(t *testing.T) {
 	u := f.person(t, "w@x.io")
 	ps := NewPostStore(f.db).ForSite(f.a.ID)
 	p := livePost(t, ps, u, "live", true)
-	rev, err := ps.SavePending(p.ID, u.ID, "Tagged", "b", []string{"fresh"}, p.ContentUpdatedAt)
+	rev, err := ps.SavePending(u.ID, &Post{ID: p.ID, Title: "Tagged", Body: "b", Tags: []string{"fresh"}}, p.ContentUpdatedAt)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -270,7 +270,7 @@ func (h *Handler) UpdatePost(w http.ResponseWriter, r *http.Request) {
 				h.forbidden(w, r)
 				return
 			}
-			h.savePending(w, r, ps, existing.ID, updated)
+			h.savePending(w, r, ps, updated)
 			return
 		}
 
@@ -300,7 +300,7 @@ func (h *Handler) UpdatePost(w http.ResponseWriter, r *http.Request) {
 				// published since it was read, the edit waits for review.
 				err = ps.UpdateDraft(updated)
 				if errors.Is(err, models.ErrLiveOnce) {
-					h.savePending(w, r, ps, existing.ID, updated)
+					h.savePending(w, r, ps, updated)
 					return
 				}
 			}
@@ -338,16 +338,16 @@ func (h *Handler) editConflict(w http.ResponseWriter, r *http.Request, site *mod
 		"Someone else changed this post since you opened it. Your version is below, and nothing was saved. Save again to replace their changes with yours, or open the post in another tab to see theirs.")
 }
 
-// savePending stores the form's edit as postID's pending changes and
+// savePending stores the form's edit as the post's pending changes and
 // returns to the posts list.
-func (h *Handler) savePending(w http.ResponseWriter, r *http.Request, ps *models.PostStore, postID int64, edit *models.Post) {
+func (h *Handler) savePending(w http.ResponseWriter, r *http.Request, ps *models.PostStore, edit *models.Post) {
 	// Without the base the editor sent, there's no telling what the
 	// contributor saw: the zero time marks the revision stale.
 	base, err := time.Parse(time.RFC3339Nano, r.FormValue("base"))
 	if err != nil {
 		base = time.Time{}
 	}
-	if _, err := ps.SavePending(postID, auth.ActorFrom(r).User.ID, edit.Title, edit.Body, edit.Tags, base); err != nil {
+	if _, err := ps.SavePending(auth.ActorFrom(r).User.ID, edit, base); err != nil {
 		h.serverError(w, err)
 		return
 	}

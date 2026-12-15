@@ -44,11 +44,11 @@ func (h *Handler) generateSite(site *models.Site, outDir string) error {
 	siteDir := filepath.Join(outDir, filepath.FromSlash(site.Path))
 
 	ps := h.posts(site)
-	posts, err := ps.List(true)
+	posts, err := ps.Listed(0, "")
 	if err != nil {
 		return fmt.Errorf("listing posts: %w", err)
 	}
-	allTags, err := ps.AllTags()
+	allTags, err := ps.AllTags(0)
 	if err != nil {
 		return fmt.Errorf("listing tags: %w", err)
 	}
