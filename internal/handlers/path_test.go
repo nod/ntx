@@ -218,7 +218,7 @@ func TestReservedSlugsCoverRoutes(t *testing.T) {
 	seen := map[string]bool{}
 	err := chi.Walk(e.h.routes(true), func(_, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		first, _, _ := strings.Cut(strings.TrimPrefix(route, "/"), "/")
-		if first != "" && !strings.HasPrefix(first, "{") && first != models.AllSlug {
+		if first != "" && !strings.HasPrefix(first, "{") {
 			seen[first] = true
 		}
 		return nil

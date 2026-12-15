@@ -14,9 +14,9 @@
   <p class="notice">Your earlier changes are waiting for a site admin.</p>
   {{end}}
   {{end}}
-  {{with .Landing}}
+  {{- with .Landing}}
   <p class="notice">This is the landing page of {{.Label}}. If it's unpublished, moved or deleted, {{.Route}} shows the list of posts again.</p>
-  {{end}}
+  {{- end}}
   {{/* A post that failed to save before it was ever created comes back
        with ID 0: it is still a new post. */}}
   <form method="POST" action="{{$.BasePath}}{{if and .Post .Post.ID}}/admin/posts/{{.Post.ID}}{{else}}/admin/posts{{end}}" class="stack">

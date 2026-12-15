@@ -122,8 +122,8 @@ Then `(*handlers.Handler).Mount` routes it (`internal/handlers/routes.go`). This
 
 | Route | Notes |
 |---|---|
-| `GET /`, `/about`, `/blog`, `/blog/_all`, `/blog/{slug}`, `/static/*` | public, from the site's theme |
-| `GET <route>`, `<route>/_all`, `<route>/{slug}` | public: every other [namespace](#namespaces), looked for before this table |
+| `GET /`, `/about`, `/blog`, `/blog/{slug}`, `/static/*` | public, from the site's theme |
+| `GET <route>`, `<route>/{slug}` | public: every other [namespace](#namespaces), looked for before this table |
 | `GET /media/{name}` | an uploaded image from the site's folder; 404 for a name not matching `media.NameRe`, 502 (logged) for a storage error |
 | `GET /{section}/{page}` | registered last; static segments win in chi |
 | `/admin/assets/*` | embedded CSS/JS |
@@ -142,7 +142,7 @@ After any write to sites, sections or namespaces, call `Registry.Reload()`. ntx 
 
 The design is `docs/superpowers/specs/2026-12-15-serving-path-design.md`. `Site.Path` is `""` or a path like `/posts`, tidied by `models.NormalizePath` and checked by `validate.Path`.
 
-- **Routing.** `Mount` builds two tables with `h.routes(underPath)`. They differ only in posts: `/`, `/blog`, `/blog/_all` and `/blog/{slug}` at the root; `/` (the list), `/_all` and `/{slug}` under a path. `cutBase` takes the path off the request before routing, so route patterns and `r.URL.Path` in handlers never include it. Outside the path is `http.NotFound`, unless it's another namespace's route. `/posts` and `/posts/` both serve the list; don't redirect between them (nginx may do the opposite, and it would loop).
+- **Routing.** `Mount` builds two tables with `h.routes(underPath)`. They differ only in posts: `/`, `/blog` and `/blog/{slug}` at the root; `/` (the list) and `/{slug}` under a path. `cutBase` takes the path off the request before routing, so route patterns and `r.URL.Path` in handlers never include it. Outside the path is `http.NotFound`, unless it's another namespace's route. `/posts` and `/posts/` both serve the list; don't redirect between them (nginx may do the opposite, and it would loop).
 - **Every URL ntx hands out starts with the base path.** Never write a bare `"/admin/..."` into a response:
   - redirects: `h.redirect(w, r, "/admin/posts")`, which adds it; `h.message`'s link too;
   - admin templates: `{{$.BasePath}}/admin/...`;
@@ -164,7 +164,7 @@ The design is `docs/superpowers/specs/2026-12-15-namespaces-design.md`.
 - **Routes count from the top of the domain,** not from the site's path. `Mount` asks `routedNamespace` first (the longest match wins, the site's path included), and serves what follows the route from `namespaceRoutes`. The first namespace's pages are in the ordinary tables. `namespaceOf(r, site)` tells handlers which one they're in.
 - **One address, one thing.** `checkAddresses` refuses any state in which a namespace shares an address with another one, a section, ntx's own pages or a post. Every write that could cause it runs it under `lockSite`: the namespace writes, `SaveSettings`, `SetSections`, site updates. A post write makes the same check for its own post in `checkPlace`, under the key-share lock. Something new that takes an address needs to be in both.
 - **Moving a post** is a content change: it moves `content_updated_at`, so open editors and pending changes notice. A post has one address; `showPost` redirects (302: posts can move back) from any other.
-- **Landing pages** are `posts.is_landing`, at most one per namespace (a partial unique index). `SiteStore.UpdateNamespace` sets it. Whatever unpublishes or moves the post clears it in the same write, so the route goes back to the list by itself. It is read on every request, not cached in the registry. The landing page isn't in `Listed`, nor are its tags in `AllTags`. `<route>/_all` (`models.AllSlug`, not a valid slug or route) is the full list while there's a landing page.
+- **Landing pages** are `posts.is_landing`, at most one per namespace (a partial unique index). `SiteStore.UpdateNamespace` sets it. Whatever unpublishes or moves the post clears it in the same write, so the route goes back to the list by itself. It is read on every request, not cached in the registry. The landing page isn't in `Listed`, nor are its tags in `AllTags`. `<route>/_all` (`models.AllSlug`, not a valid slug or route) is the full list while there's a landing page; `BlogPost` answers it.
 - **Deleting one** (`DeleteNamespace`) moves its posts and the pending changes that point at it, without touching the posts' versions. The foreign keys have no `ON DELETE`, so a namespace with posts can't go any other way.
 
 ## Images (`internal/media`, `internal/handlers/media.go`)

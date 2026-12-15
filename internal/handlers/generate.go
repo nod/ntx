@@ -87,8 +87,8 @@ func (h *Handler) generateSite(site *models.Site, outDir string) error {
 	return nil
 }
 
-// genNamespace writes a namespace's pages: what BlogIndex, BlogAll and
-// BlogPost serve.
+// genNamespace writes a namespace's pages: what BlogIndex and BlogPost
+// serve.
 func (h *Handler) genNamespace(site *models.Site, ns *models.Namespace, outDir string) error {
 	ps := h.posts(site)
 	landing, err := ps.LandingPost(ns.ID)

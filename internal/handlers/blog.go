@@ -85,34 +85,35 @@ func (h *Handler) BlogIndex(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// BlogAll is where the full list is while a landing page has the route.
-// Otherwise it leads to the route; on a site that has neither landing page
-// nor other namespaces, it's as if there were no such page.
-func (h *Handler) BlogAll(w http.ResponseWriter, r *http.Request) {
+// BlogPost answers what is one segment below a namespace's route: a post, or
+// the full list.
+func (h *Handler) BlogPost(w http.ResponseWriter, r *http.Request) {
 	h.serve(w, r, func(w http.ResponseWriter, r *http.Request, site *models.Site) {
-		ns := namespaceOf(r, site)
-		landing, err := h.posts(site).LandingPost(ns.ID)
-		if err != nil {
-			h.serverError(w, err)
+		ns, slug := namespaceOf(r, site), chi.URLParam(r, "slug")
+		if slug == models.AllSlug {
+			h.showAll(w, r, site, ns)
 			return
 		}
-		if landing != nil {
-			p, err := h.listPage(site, ns, r.URL.Query().Get("tag"), true)
-			h.renderPage(w, site, p, err)
-			return
-		}
-		if len(site.Namespaces) == 1 {
-			h.notFound(w)
-			return
-		}
-		http.Redirect(w, r, ns.Route, http.StatusFound)
+		h.showPost(w, r, site, ns, slug)
 	})
 }
 
-func (h *Handler) BlogPost(w http.ResponseWriter, r *http.Request) {
-	h.serve(w, r, func(w http.ResponseWriter, r *http.Request, site *models.Site) {
-		h.showPost(w, r, site, namespaceOf(r, site), chi.URLParam(r, "slug"))
-	})
+// showAll is the full list, at its own address while a landing page has the
+// route. Otherwise it leads to the route; on a site that has neither landing
+// page nor other namespaces, it's as if there were no such page.
+func (h *Handler) showAll(w http.ResponseWriter, r *http.Request, site *models.Site, ns *models.Namespace) {
+	landing, err := h.posts(site).LandingPost(ns.ID)
+	switch {
+	case err != nil:
+		h.serverError(w, err)
+	case landing != nil:
+		p, err := h.listPage(site, ns, r.URL.Query().Get("tag"), true)
+		h.renderPage(w, site, p, err)
+	case len(site.Namespaces) > 1:
+		http.Redirect(w, r, ns.Route, http.StatusFound)
+	default:
+		h.notFound(w)
+	}
 }
 
 // showPost writes site's published post with this slug, or a 404. A post

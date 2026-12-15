@@ -8,7 +8,6 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/nod/ntx/internal/adminui"
-	"github.com/nod/ntx/internal/models"
 	"github.com/nod/ntx/internal/sitectx"
 )
 
@@ -64,7 +63,6 @@ func (h *Handler) Mount(r chi.Router) {
 func (h *Handler) namespaceRoutes() chi.Router {
 	r := chi.NewRouter()
 	r.Get("/", h.BlogIndex)
-	r.Get("/"+models.AllSlug, h.BlogAll)
 	r.Get("/{slug}", h.BlogPost)
 	return r
 }
@@ -117,12 +115,10 @@ func (h *Handler) routes(underPath bool) chi.Router {
 	r := chi.NewRouter()
 	if underPath {
 		r.Get("/", h.BlogIndex)
-		r.Get("/"+models.AllSlug, h.BlogAll)
 		r.Get("/{slug}", h.BlogPost)
 	} else {
 		r.Get("/", h.Home)
 		r.Get("/blog", h.BlogIndex)
-		r.Get("/blog/"+models.AllSlug, h.BlogAll)
 		r.Get("/blog/{slug}", h.BlogPost)
 	}
 	r.Get("/about", h.About)
