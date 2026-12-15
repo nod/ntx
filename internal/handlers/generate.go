@@ -57,7 +57,7 @@ func (h *Handler) generateSite(site *models.Site, outDir string) error {
 
 	for _, p := range posts {
 		post := p
-		rendered, err := renderMarkdown(post.Body)
+		rendered, err := renderMarkdown(post.Body, site.Path)
 		if err != nil {
 			return fmt.Errorf("rendering markdown for %s: %w", post.Slug, err)
 		}

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"html"
 	"net/http"
 	"net/http/httptest"
@@ -536,5 +537,61 @@ func TestEditingOwnSitesPath(t *testing.T) {
 	}
 	if e.storedSite("a").Path != "/news" || !strings.Contains(body, `action="/news/admin/platform/sites/a"`) || strings.Contains(body, `"/posts/admin`) {
 		t.Errorf("the form must be at the new path (stored %q): %s", e.storedSite("a").Path, body)
+	}
+}
+
+// Bodies keep the /media/<name> links uploads put there; only the rendered
+// page carries the path, so setting, changing or removing it needs no change
+// to any post.
+func TestImageLinksFollowPath(t *testing.T) {
+	const img = "/media/0123456789abcdef-cat.jpg"
+	for _, tc := range []struct{ name, src, want string }{
+		{"image", "![cat](" + img + ")", `<img src="/posts` + img + `" alt="cat">`},
+		{"image with a title", `![cat](` + img + ` "A cat")`, `<img src="/posts` + img + `" alt="cat" title="A cat">`},
+		{"linked image", "[![cat](" + img + ")](" + img + ")", `<a href="/posts` + img + `"><img src="/posts` + img + `" alt="cat"></a>`},
+		{"reference", "![cat][1]\n\n[1]: " + img, `<img src="/posts` + img + `" alt="cat">`},
+		{"query and fragment", "[full](" + img + "?x=1#top)", `<a href="/posts` + img + `?x=1#top">full</a>`},
+		{"in a table", "| a |\n|---|\n| ![cat](" + img + ") |", `<img src="/posts` + img + `" alt="cat">`},
+		// Not an upload: it may be the other server's.
+		{"other media", "![logo](/media/logo.png)", `<img src="/media/logo.png" alt="logo">`},
+		{"below an upload", "[x](" + img + "/more)", `<a href="` + img + `/more">x</a>`},
+		{"absolute", "![cat](https://example.com" + img + ")", `<img src="https://example.com` + img + `" alt="cat">`},
+		{"another page", "[x](/blog/x)", `<a href="/blog/x">x</a>`},
+		{"code", "`![cat](" + img + ")`", "<code>![cat](" + img + ")</code>"},
+	} {
+		got, err := renderMarkdown(tc.src, "/posts")
+		if err != nil || !strings.Contains(string(got), tc.want) {
+			t.Errorf("%s: got %s (%v), want %s", tc.name, got, err, tc.want)
+		}
+		var plain bytes.Buffer
+		if err := md.Convert([]byte(tc.src), &plain); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := renderMarkdown(tc.src, ""); err != nil || string(got) != plain.String() {
+			t.Errorf("%s at the root: got %s (%v), want %s", tc.name, got, err, plain.String())
+		}
+	}
+}
+
+func TestUploadedImageShowsAtAnyPath(t *testing.T) {
+	e := newEnv(t)
+	e.editTheme("templates/blog/post.html", `{{template "base.html" .}}{{define "content"}}{{.Rendered}}{{end}}`, 1)
+	src := regexp.MustCompile(`<img src="([^"]*)"`)
+	e.setPath("/first")
+	url, data := e.uploaded()
+	if !strings.HasPrefix(url, "/media/") {
+		t.Fatalf("the upload's reply must be stored without the path, got %q", url)
+	}
+	e.publish("pic", "Pic", "![cat]("+url+")")
+	for _, base := range []string{"/first", "/second/place", ""} {
+		e.setPath(base)
+		rec := e.do(http.MethodGet, hostA, blogAt(base)+"/pic", nil, nil)
+		m := src.FindStringSubmatch(rec.Body.String())
+		if m == nil {
+			t.Fatalf("at %q: no image in %s", base, rec.Body.String())
+		}
+		if got := e.do(http.MethodGet, hostA, m[1], nil, nil); m[1] != base+url || got.Code != http.StatusOK || !bytes.Equal(got.Body.Bytes(), data) {
+			t.Errorf("at %q: image at %q: %d, %d bytes", base, m[1], got.Code, got.Body.Len())
+		}
 	}
 }
