@@ -12,32 +12,34 @@
   <div class="post-body">
     {{.Rendered}}
   </div>
-  {{if .Posts}}
-  <footer class="post-back">
-    {{if .AllTags}}
-    <div class="tag-filter">
-      <a href="{{.ListPath}}" class="tag">all</a>
-      {{range .AllTags}}
-      <a href="{{$.Namespace.Path}}?tag={{.}}" class="tag">{{.}}</a>
-      {{end}}
-    </div>
-    {{else}}
-    <p><a href="{{.ListPath}}">all posts</a></p>
-    {{end}}
-    <ul class="post-list">
-      {{range .Posts}}
-      <li>
-        <p class="post-title"><a href="{{$.Namespace.Path}}/{{.Slug}}">{{.Title}}</a></p>
-        <div class="post-meta">
-          <time>{{.CreatedAt.Format "2 Jan 2006"}}</time>
-          {{if .Tags}}
-            {{range .Tags}}<a href="{{$.Namespace.Path}}?tag={{.}}" class="tag">{{.}}</a>{{end}}
-          {{end}}
-        </div>
-      </li>
-      {{end}}
-    </ul>
-  </footer>
-  {{end}}
 </article>
+
+{{if .Posts}}
+<hr class="home-divider">
+<section>
+  {{if .AllTags}}
+  <div class="tag-filter">
+    <a href="{{.ListPath}}" class="tag">all</a>
+    {{range .AllTags}}
+    <a href="{{$.Namespace.Path}}?tag={{.}}" class="tag">{{.}}</a>
+    {{end}}
+  </div>
+  {{else}}
+  <p><a href="{{.ListPath}}">all posts</a></p>
+  {{end}}
+  <ul class="post-list">
+    {{range .Posts}}
+    <li>
+      <p class="post-title"><a href="{{$.Namespace.Path}}/{{.Slug}}">{{.Title}}</a></p>
+      <div class="post-meta">
+        <time>{{.CreatedAt.Format "2 Jan 2006"}}</time>
+        {{if .Tags}}
+          {{range .Tags}}<a href="{{$.Namespace.Path}}?tag={{.}}" class="tag">{{.}}</a>{{end}}
+        {{end}}
+      </div>
+    </li>
+    {{end}}
+  </ul>
+</section>
+{{end}}
 {{end}}
