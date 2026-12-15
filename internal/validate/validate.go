@@ -53,6 +53,24 @@ func Segment(s string) error {
 	return nil
 }
 
+// Path validates the path a site is served under: "" for the root, or
+// segments like a section slug's, each after a slash, with no slash at the
+// end. It is matched against request paths as is and becomes a folder in
+// `ntx generate` output.
+func Path(p string) error {
+	if p == "" {
+		return nil
+	}
+	rest, ok := strings.CutPrefix(p, "/")
+	for _, seg := range strings.Split(rest, "/") {
+		ok = ok && segmentRe.MatchString(seg)
+	}
+	if !ok {
+		return fmt.Errorf("path %q must look like \"/posts\": letters, digits, '.', '-' or '_' after each slash", p)
+	}
+	return nil
+}
+
 // ReservedSectionSlugs are path prefixes the server routes itself. A
 // section named after one of these would be shadowed by (or shadow) a
 // built-in route.

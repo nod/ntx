@@ -76,3 +76,16 @@ func TestEmail(t *testing.T) {
 		}
 	}
 }
+
+func TestPath(t *testing.T) {
+	for _, p := range []string{"posts", "/", "/posts/", "//posts", "/a//b", "/..", "/a/../b", "/.hidden", "/a b", "/a?b", "/a#b", "/a%20b", "/https://example.com", "/a\\b", "/é"} {
+		if Path(p) == nil {
+			t.Errorf("Path(%q): expected error", p)
+		}
+	}
+	for _, p := range []string{"", "/posts", "/a/b", "/a.b_c-1", "/Posts"} {
+		if err := Path(p); err != nil {
+			t.Errorf("Path(%q): unexpected error: %v", p, err)
+		}
+	}
+}

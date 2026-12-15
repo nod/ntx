@@ -1,13 +1,16 @@
 package db_test
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	_ "github.com/glebarez/go-sqlite"
+	"github.com/pressly/goose/v3"
 	"gorm.io/gorm"
 
 	"github.com/nod/ntx/internal/db"
@@ -121,5 +124,47 @@ func TestOnePendingInvitePerSiteEmail(t *testing.T) {
 	}
 	if err := ins("t3", "2026-01-01 00:00:00"); err != nil {
 		t.Errorf("a used invite alongside a pending one must be allowed: %v", err)
+	}
+}
+
+// A database from before sites had a path upgrades in place, with every
+// site at the root.
+func TestUpgradeAddsSitePath(t *testing.T) {
+	dsn, driver, source := "", "sqlite", filepath.Join(t.TempDir(), "v100.db")
+	dialect, dir := goose.DialectSQLite3, "migrations/sqlite"
+	if os.Getenv(dbtest.EnvDSN) != "" {
+		source = dbtest.Schema(t)
+		dsn, driver, dialect, dir = source, "pgx", goose.DialectPostgres, "migrations/postgres"
+	} else {
+		dsn = "sqlite://" + source
+	}
+	raw, err := sql.Open(driver, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	old, err := goose.NewProvider(dialect, raw, os.DirFS(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.UpTo(context.Background(), 100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec("INSERT INTO sites (key, hostname, name, theme, created_at, updated_at) VALUES ('a', 'a.example.com', 'A', 'default', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"); err != nil {
+		t.Fatal(err)
+	}
+
+	d, err := db.Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := d.DB()
+	defer s.Close()
+	path := "unset"
+	if err := d.Raw("SELECT path FROM sites WHERE key = 'a'").Scan(&path).Error; err != nil {
+		t.Fatal(err)
+	}
+	if path != "" {
+		t.Errorf("an existing site's path = %q, want empty", path)
 	}
 }
