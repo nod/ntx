@@ -210,30 +210,7 @@ func normalizeSite(d *gorm.DB, site *Site, platformHostname string, excludeID in
 	if n > 0 {
 		return invalid("hostname %q is already used by another site", site.Hostname)
 	}
-	return refuseHiddenPosts(d, site, excludeID)
-}
-
-// refuseHiddenPosts refuses settings under which ntx's own pages would hide
-// posts the site (siteID, 0 for a new one) already has: see
-// validate.ReservedPostSlugs. Drafts count too, since they'd be hidden once
-// published.
-func refuseHiddenPosts(d *gorm.DB, site *Site, siteID int64) error {
-	if site.Path == "" {
-		return nil
-	}
-	var slugs []string
-	if err := d.Model(&dbPost{}).
-		Where("site_id = ? AND slug IN ?", siteID, validate.ReservedPostSlugs(site.AboutSlug)).
-		Order("slug").Pluck("slug", &slugs).Error; err != nil {
-		return err
-	}
-	if len(slugs) == 0 {
-		return nil
-	}
-	for i, slug := range slugs {
-		slugs[i] = fmt.Sprintf("%q", slug)
-	}
-	return invalid("ntx's own pages under %s would hide the posts with these slugs; change them first: %s", site.Path, strings.Join(slugs, ", "))
+	return nil
 }
 
 // Create validates and inserts site, setting its ID.
@@ -295,8 +272,20 @@ func (s *SiteStore) SaveSettings(site *Site, secs []Section, platformHostname st
 		if err := updateSite(tx, site, platformHostname); err != nil {
 			return err
 		}
-		return replaceSections(tx, site.ID, secs)
+		if err := replaceSections(tx, site.ID, secs); err != nil {
+			return err
+		}
+		return checkSite(tx, cur)
 	})
+}
+
+// checkSite is checkAddresses with the namespaces as they are stored.
+func checkSite(tx *gorm.DB, site *dbSite) error {
+	namespaces, err := loadNamespaces(tx, site)
+	if err != nil {
+		return err
+	}
+	return checkAddresses(tx, site, namespaces)
 }
 
 // lockSite reads a site's row and locks it until tx ends.
@@ -311,8 +300,8 @@ func lockSite(tx *gorm.DB, id int64) (*dbSite, error) {
 
 func updateSite(d *gorm.DB, site *Site, platformHostname string) error {
 	return retryOnDuplicate(d, func(tx *gorm.DB) error {
-		// Locked before normalizeSite looks at the site's posts: a post
-		// being written (PostStore.checkSlug) is waited for and seen, and
+		// Locked before checkAddresses looks at the site's posts: a post
+		// being written (PostStore.checkPlace) is waited for and seen, and
 		// one that comes later waits and sees the new path.
 		cur, err := lockSite(tx, site.ID)
 		if err != nil {
@@ -320,6 +309,11 @@ func updateSite(d *gorm.DB, site *Site, platformHostname string) error {
 		}
 		site.Key = cur.Key
 		if err := normalizeSite(tx, site, platformHostname, site.ID); err != nil {
+			return err
+		}
+		after := *cur
+		after.Path, after.AboutSlug = site.Path, site.AboutSlug
+		if err := checkSite(tx, &after); err != nil {
 			return err
 		}
 		if err := tx.Model(&dbSite{ID: cur.ID}).Updates(map[string]any{
@@ -358,7 +352,16 @@ func (s *SiteStore) SetSections(siteID int64, secs []Section) error {
 	if err := validateSections(secs); err != nil {
 		return err
 	}
-	return replaceSections(s.db, siteID, secs)
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		site, err := lockSite(tx, siteID)
+		if err != nil {
+			return err
+		}
+		if err := replaceSections(tx, siteID, secs); err != nil {
+			return err
+		}
+		return checkSite(tx, site)
+	})
 }
 
 func validateSections(secs []Section) error {

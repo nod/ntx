@@ -104,6 +104,11 @@ var ReservedSectionSlugs = map[string]bool{
 	"media":  true,
 }
 
+// OwnPage reports whether ntx has pages of its own at seg, the first
+// segment below a site's path, whatever the site's settings. "blog" isn't
+// one: that's the first namespace of a site without a path.
+func OwnPage(seg string) bool { return seg != "blog" && ReservedSectionSlugs[seg] }
+
 // SectionSlug rejects a section slug that is not a single plain path
 // segment, or that collides with a built-in route.
 func SectionSlug(slug string) error {

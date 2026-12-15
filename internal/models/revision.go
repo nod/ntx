@@ -166,6 +166,17 @@ func (s *PostStore) PendingIDs() (map[int64]bool, error) {
 	return m, nil
 }
 
+// PendingInto counts the pending changes that would move a post into
+// namespace ns.
+func (s *PostStore) PendingInto(ns int64) (int, error) {
+	var n int64
+	err := s.db.Model(&dbRevision{}).
+		Joins("JOIN posts ON posts.id = post_revisions.post_id AND posts.site_id = ?", s.siteID).
+		Where("COALESCE(post_revisions.namespace_id, 0) = ? AND COALESCE(posts.namespace_id, 0) <> ?", ns, ns).
+		Count(&n).Error
+	return int(n), err
+}
+
 // SavePending stores authorID's edit to a live-once post (its title, body,
 // tags and namespace) as the post's pending revision, replacing any earlier
 // one. base is the post's ContentUpdatedAt when the edit started; it is

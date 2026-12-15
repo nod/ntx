@@ -509,32 +509,36 @@ func nsID(ref *int64) int64 {
 }
 
 // checkPlace refuses to put a post with this slug in namespace ns if there
-// is no such namespace on the site, or if ntx's own pages use the slug there
-// (see validate.ReservedPostSlugs). It reads the site under a key-share
-// lock held until tx ends, so a path set or a namespace changed at the same
-// moment waits for this post and then sees it; lockSite is the other half.
+// is no such namespace on the site, or if something else has the post's
+// address: another namespace, or ntx's own pages (see
+// validate.ReservedPostSlugs). It reads the site under a key-share lock held
+// until tx ends, so a path set or a namespace changed at the same moment
+// waits for this post and then sees it (checkAddresses has the other half).
 func (s *PostStore) checkPlace(tx *gorm.DB, ns int64, slug string) error {
 	var site dbSite
 	err := tx.Clauses(clause.Locking{Strength: "KEY SHARE"}).
-		Select("id", "path", "about_slug").First(&site, "id = ?", s.siteID).Error
+		Select("id", "path", "about_slug", "posts_name").First(&site, "id = ?", s.siteID).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return fmt.Errorf("site %d not found", s.siteID)
 	}
 	if err != nil {
 		return err
 	}
-	if ns != 0 {
-		var n int64
-		if err := tx.Model(&dbNamespace{}).Where("id = ? AND site_id = ?", ns, s.siteID).Count(&n).Error; err != nil {
-			return err
-		}
-		if n == 0 {
-			return invalid("the namespace you picked no longer exists; pick another")
-		}
-		return nil
+	namespaces, err := loadNamespaces(tx, &site)
+	if err != nil {
+		return err
 	}
-	if site.Path != "" && slices.Contains(validate.ReservedPostSlugs(site.AboutSlug), slug) {
+	i := slices.IndexFunc(namespaces, func(n Namespace) bool { return n.ID == ns })
+	if i < 0 {
+		return invalid("the namespace you picked no longer exists; pick another")
+	}
+	if ns == 0 && site.Path != "" && slices.Contains(validate.ReservedPostSlugs(site.AboutSlug), slug) {
 		return invalid("the slug %q is used by ntx's own pages on this site; pick another", slug)
+	}
+	for _, other := range namespaces {
+		if at, ok := postSlugAt(namespaces[i], other.Route); ok && at == slug {
+			return invalid("a post with the slug %q in %q would be at %s, where the namespace %q is", slug, namespaces[i].Label(), other.Route, other.Label())
+		}
 	}
 	return nil
 }
