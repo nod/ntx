@@ -21,10 +21,15 @@ type Post struct {
 	ID int64
 	// Kind is KindArticle or KindMosaic. Set on Create ("" is an article),
 	// never changed by Update.
-	Kind      string
-	Slug      string
-	Title     string
-	Body      string // of a mosaic: the text above the photos
+	Kind  string
+	Slug  string
+	Title string
+	Body  string // of a mosaic: the text above the photos
+	// PostDate is the day the post is dated, "2019-05-02"; "" is the day it
+	// was made. Date is what to show.
+	PostDate string
+	// Summary is one line of plain text saying what the post is about.
+	Summary   string
 	Published bool
 	Tags      []string
 	// Photos is a mosaic's photos in order; nil for an article. Saving a
@@ -44,8 +49,8 @@ type Post struct {
 	FirstPublishedAt *time.Time
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
-	// ContentUpdatedAt is when the title, body, photos, tags or namespace
-	// last changed: the version pending changes are compared against. Publishing,
+	// ContentUpdatedAt is when the title, body, date, summary, photos, tags or
+	// namespace last changed: the version pending changes are compared against. Publishing,
 	// unpublishing, a slug change or a save without changes leave it alone.
 	ContentUpdatedAt time.Time
 }
@@ -57,6 +62,8 @@ type dbPost struct {
 	Slug      string  `gorm:"not null;uniqueIndex:idx_posts_site_slug"`
 	Title     string  `gorm:"not null"`
 	Body      string  `gorm:"not null"`
+	PostDate  string  `gorm:"not null"` // see checkDate
+	Summary   string  `gorm:"not null"`
 	Kind      string  `gorm:"not null"`
 	Photos    string  `gorm:"not null"` // JSON; see encodePhotos
 	Published bool    `gorm:"default:false"`
@@ -113,7 +120,7 @@ func (s *PostStore) List(publishedOnly bool) ([]Post, error) {
 	if err := q.Find(&records).Error; err != nil {
 		return nil, err
 	}
-	return toPosts(records)
+	return toList(records)
 }
 
 // LiveOnce reports whether the post has ever been published.
@@ -129,7 +136,7 @@ func (s *PostStore) ListByAuthor(authorID int64) ([]Post, error) {
 	if err != nil {
 		return nil, err
 	}
-	return toPosts(records)
+	return toList(records)
 }
 
 // inNamespace confines a query on posts to this site's namespace ns.
@@ -151,7 +158,7 @@ func (s *PostStore) Listed(ns int64, tag string) ([]Post, error) {
 	if err := q.Find(&records).Error; err != nil {
 		return nil, err
 	}
-	return toPosts(records)
+	return toList(records)
 }
 
 // LandingPost is the post namespace ns shows at its route, or nil if it
@@ -237,6 +244,10 @@ func (s *PostStore) Create(p *Post) error {
 	if err != nil {
 		return err
 	}
+	date, summary, err := checkLabels(p)
+	if err != nil {
+		return err
+	}
 	kind, photos := p.Kind, ""
 	switch kind {
 	case "":
@@ -256,6 +267,8 @@ func (s *PostStore) Create(p *Post) error {
 		Slug:      p.Slug,
 		Title:     p.Title,
 		Body:      p.Body,
+		PostDate:  date,
+		Summary:   summary,
 		Published: p.Published,
 		Tags:      tags,
 		AuthorID:  p.AuthorID,
@@ -307,8 +320,7 @@ var ErrLiveOnce = errors.New("post has been published")
 // writePost).
 var ErrEditConflict = errors.New("post was changed since the edit started")
 
-// UpdateContent saves a post's slug, title, body, photos, tags and namespace,
-// leaving its published state alone: a plain save must never publish or unpublish,
+// UpdateContent saves a post's slug and content (see writePost), leaving its published state alone: a plain save must never publish or unpublish,
 // whatever the caller read earlier.
 func (s *PostStore) UpdateContent(p *Post) error { return s.updateContent(p, false) }
 
@@ -328,8 +340,8 @@ func (s *PostStore) updateContent(p *Post, draftOnly bool) error {
 	return s.writePost(p, tags, map[string]any{}, draftOnly)
 }
 
-// writePost saves p's slug, title, body, photos, tags and namespace, plus
-// fields, in one transaction holding the post's row lock. content_updated_at moves
+// writePost saves p's slug, title, body, date, summary, photos, tags and
+// namespace, plus fields, in one transaction holding the post's row lock. content_updated_at moves
 // only if something besides the slug actually changes. A landing page that
 // is moved or unpublished stops being one. draftOnly refuses a post
 // that has been live (ErrLiveOnce). If p.ContentUpdatedAt is set, it is
@@ -337,6 +349,10 @@ func (s *PostStore) updateContent(p *Post, draftOnly bool) error {
 // changed since, nothing is written (ErrEditConflict). Zero skips the
 // check. On success p.ContentUpdatedAt is the post's new content version.
 func (s *PostStore) writePost(p *Post, tags []dbTag, fields map[string]any, draftOnly bool) error {
+	date, summary, err := checkLabels(p)
+	if err != nil {
+		return err
+	}
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		cur, err := s.lockPostInSite(tx, p.ID)
 		if err != nil {
@@ -362,13 +378,15 @@ func (s *PostStore) writePost(p *Post, tags []dbTag, fields map[string]any, draf
 			return err
 		}
 		fields["slug"], fields["title"], fields["body"], fields["photos"] = p.Slug, p.Title, p.Body, photos
+		fields["post_date"], fields["summary"] = date, summary
 		fields["namespace_id"] = nsRef(p.NamespaceID)
 		// Publishing clears it too: an unpublished post still has it if a
 		// release from before namespaces unpublished it.
 		if published, ok := fields["published"].(bool); moved || ok && !(published && cur.Published) {
 			fields["is_landing"] = false
 		}
-		if moved || cur.Title != p.Title || cur.Body != p.Body || cur.Photos != photos || !sameTags(curTags, tags) {
+		if moved || cur.Title != p.Title || cur.Body != p.Body || cur.PostDate != date || cur.Summary != summary ||
+			cur.Photos != photos || !sameTags(curTags, tags) {
 			version = dbNow()
 			fields["content_updated_at"] = version
 		}
@@ -593,7 +611,8 @@ func (s *PostStore) slugTaken(err error, slug string) error {
 	return err
 }
 
-func toPosts(records []dbPost) ([]Post, error) {
+// toList is records, sorted by created_at, as a list of posts: newest first.
+func toList(records []dbPost) ([]Post, error) {
 	posts := make([]Post, len(records))
 	for i, r := range records {
 		p, err := toPost(r)
@@ -602,6 +621,7 @@ func toPosts(records []dbPost) ([]Post, error) {
 		}
 		posts[i] = *p
 	}
+	newestFirst(posts)
 	return posts, nil
 }
 
@@ -617,6 +637,8 @@ func toPost(r dbPost) (*Post, error) {
 		Slug:      r.Slug,
 		Title:     r.Title,
 		Body:      r.Body,
+		PostDate:  r.PostDate,
+		Summary:   r.Summary,
 		Published: r.Published,
 		CreatedAt: r.CreatedAt,
 		UpdatedAt: r.UpdatedAt,
