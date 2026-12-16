@@ -193,3 +193,49 @@ func TestGenerateMosaics(t *testing.T) {
 		}
 	})
 }
+
+// The shipped themes show a mosaic's first photo in their lists, and
+// nothing for an article.
+func TestShippedThemesShowMosaics(t *testing.T) {
+	for _, theme := range []string{"default", "blog", "nerdtx"} {
+		t.Run(theme, func(t *testing.T) {
+			atPaths(t, func(t *testing.T, e *env, base string) {
+				e.useShippedTheme(theme)
+				for _, name := range []string{photoOne, photoTwo, smallOne} {
+					e.put("a/"+name, []byte("img"))
+				}
+				blog := blogAt(base)
+				e.publish("text", "Text", "words")
+				e.publishMosaic(0, "trip", testPhotos())
+				e.publishMosaic(0, "bare", nil)
+				cover := `<img src="` + base + `/media/` + smallOne + `" width="1200" height="800" alt=""`
+				check := func(page string) {
+					t.Helper()
+					body := e.do(http.MethodGet, hostA, page, nil, nil).Body.String()
+					if !strings.Contains(body, cover) || !strings.Contains(body, `<a href="`+blog+`/trip" class="cover"`) {
+						t.Errorf("%s: no cover in\n%s", page, body)
+					}
+					if n := strings.Count(body, `class="cover"`); n != 1 {
+						t.Errorf("%s: %d covers, want only the mosaic's", page, n)
+					}
+					for _, m := range rootRelative.FindAllStringSubmatch(body, -1) {
+						if link := m[1] + m[2]; strings.Contains(link, "/media/") {
+							if rec := e.do(http.MethodGet, hostA, link, nil, nil); rec.Code != 200 {
+								t.Errorf("%s links to %s: %d", page, link, rec.Code)
+							}
+						}
+					}
+				}
+				check(blog)
+				wantPage(t, e.do(http.MethodGet, hostA, blog+"/trip", nil, nil), 200, "ntx-mosaic", "<em>intro</em>")
+				e.setLanding(0, e.publish("welcome", "Welcome", "hi").ID)
+				check(blog)
+
+				css := e.do(http.MethodGet, hostA, base+"/static/css/main.css", nil, nil).Body.String()
+				if !strings.Contains(css, "--mosaic-margin:") {
+					t.Error("photos stay in the text column")
+				}
+			})
+		})
+	}
+}
