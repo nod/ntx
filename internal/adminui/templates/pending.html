@@ -11,6 +11,9 @@
   {{- with .Landing}}
   <p class="notice warn">This is the landing page of {{.Label}}. These changes move it, so {{.Route}} shows the list of posts again.</p>
   {{- end}}
+  {{- with .Photos}}
+  <p>photos: {{.Summary}}</p>
+  {{- end}}
   <div class="compare">
     <div>
       <h2>current</h2>
@@ -20,6 +23,9 @@
       {{- end}}
       <p class="muted">tags: {{join .Post.Tags ", "}}</p>
       <pre class="body">{{.Post.Body}}</pre>
+      {{- with .Photos}}
+      {{template "photos" .Current}}
+      {{- end}}
     </div>
     <div>
       <h2>pending</h2>
@@ -29,6 +35,9 @@
       {{- end}}
       <p class="muted">tags: {{join .Pending.Tags ", "}}</p>
       <pre class="body">{{.Pending.Body}}</pre>
+      {{- with .Photos}}
+      {{template "photos" .Pending}}
+      {{- end}}
     </div>
   </div>
   <div class="actions">
@@ -45,3 +54,14 @@
   </div>
 </section>
 {{end}}
+{{define "photos"}}<ol class="photo-list">
+        {{- range .}}
+        <li{{if .Changes}} class="changed"{{end}}><a href="{{.URL}}"><img src="{{.Small}}" alt="photo {{.N}}" loading="lazy"></a>
+          <span class="muted">{{.N}}{{if .Full}} · full width{{end}}</span>{{range .Changes}} <span class="badge warn">{{.}}</span>{{end}}
+          {{- with .Caption}}
+          <p>{{.}}</p>
+          {{- end}}</li>
+        {{- else}}
+        <li class="muted">no photos</li>
+        {{- end}}
+      </ol>{{end}}

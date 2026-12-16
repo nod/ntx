@@ -101,3 +101,10 @@ form:has(.types [value=mosaic]:checked) #body { height: 8rem; }
 .cropper [data-edge=n], .cropper [data-edge=s] { cursor: ns-resize; } .cropper [data-edge=e], .cropper [data-edge=w] { cursor: ew-resize; }
 .cropper .fixed [data-edge=n], .cropper .fixed [data-edge=s], .cropper .fixed [data-edge=e], .cropper .fixed [data-edge=w] { display: none; }
 .cropper .hint + .hint { margin-top: .3rem; }
+
+/* The photos on the review page. */
+.photo-list { list-style: none; margin: 1rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); gap: .5rem; }
+.photo-list li { min-width: 0; padding: .35rem; border: 1px solid transparent; border-radius: 6px; font-size: 13px; overflow-wrap: anywhere; }
+.photo-list .changed { border-color: var(--danger); }
+.photo-list img { display: block; width: 100%; height: 6rem; object-fit: contain; border-radius: 4px; background: color-mix(in srgb, var(--line) 45%, transparent); }
+.photo-list p { margin: .2rem 0 0; }

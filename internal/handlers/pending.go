@@ -79,6 +79,13 @@ func (h *Handler) pendingPage(w http.ResponseWriter, r *http.Request, site *mode
 		"Version":  post.ContentUpdatedAt.Format(time.RFC3339Nano),
 		"Notice":   notice,
 	}
+	if post.Mosaic() {
+		photos := rev.Photos
+		if photos == nil { // not among the changes
+			photos = post.Photos
+		}
+		data["Photos"] = diffPhotos(post.Photos, photos, site.Path)
+	}
 	if len(site.Namespaces) > 1 {
 		data["From"], data["To"] = namespaceLabel(site, post.NamespaceID), namespaceLabel(site, rev.NamespaceID)
 	}
