@@ -6,7 +6,7 @@
   const root = document.querySelector('[data-photos]');
   if (!root) return;
   const form = root.closest('form');
-  const field = root.querySelector('input[name=photos]');
+  const field = root.querySelector('[name=photos]');
   const picker = root.querySelector('input[type=file]');
   const list = root.querySelector('.photos');
   const status = root.querySelector('[data-status]');
@@ -80,8 +80,10 @@
     tiles.set(li, { photo });
     li.className = photo.full ? 'full' : '';
     const button = (text, label, onclick, data) => el('button', { type: 'button', className: 'link', textContent: text, onclick, data: { label, ...data } });
+    // The browser must not fill these in when someone comes back to the page:
+    // it goes by position, and the list may have changed.
     const caption = el('input', {
-      type: 'text', value: photo.caption || '', placeholder: 'caption', maxLength: 1000, data: { label: 'caption of photo #' },
+      type: 'text', autocomplete: 'off', value: photo.caption || '', placeholder: 'caption', maxLength: 1000, data: { label: 'caption of photo #' },
       oninput: () => { photo.caption = caption.value; save(); },
       onkeydown: (e) => {
         // Enter would save the post; here it goes on to the next caption.
@@ -91,7 +93,7 @@
       },
     });
     const full = el('input', {
-      type: 'checkbox', checked: !!photo.full, data: { label: 'photo # at full width' },
+      type: 'checkbox', autocomplete: 'off', checked: !!photo.full, data: { label: 'photo # at full width' },
       onchange: () => { photo.full = full.checked; li.classList.toggle('full', photo.full); save(); },
     });
     const acts = el('span', { className: 'acts' },
@@ -112,21 +114,21 @@
   let added = 0; // since the queue was last empty
   let done = 0;
 
+  const failures = () => [...tiles.values()].filter((t) => t.failed).length;
+
   const progress = () => {
     const waiting = queue.length + (sending ? 1 : 0);
     if (waiting) status.textContent = `Uploading photo ${done + 1} of ${added}.`;
     else if (added) {
-      const failed = [...tiles.values()].filter((t) => t.failed).length;
-      status.textContent = failed ? '' : 'All photos are uploaded.';
+      status.textContent = failures() ? '' : 'All photos are uploaded.';
       added = done = 0;
     }
-    if (!waiting && notice.dataset.wait) {
-      delete notice.dataset.wait;
-      show(notice, '');
-    }
+    // Why the post couldn't be saved, until that's settled.
+    if (notice.dataset.why === 'waiting' ? !waiting : !failures()) show(notice, '');
   };
 
   const add = (files) => {
+    start();
     for (const file of files) {
       const li = el('li');
       list.append(li);
@@ -142,7 +144,7 @@
     tiles.set(li, { file, bar, text });
     li.className = 'uploading';
     li.replaceChildren(el('span', { className: 'name', textContent: file.name }), bar, text,
-      el('button', { type: 'button', className: 'link', textContent: 'cancel', data: { label: `cancel ${file.name}`, remove: '' }, onclick: () => cancel(li) }));
+      el('button', { type: 'button', className: 'link', textContent: 'cancel', aria: { label: `cancel ${file.name}` }, data: { remove: '' }, onclick: () => cancel(li) }));
     queue.push(li);
     added++;
   };
@@ -165,25 +167,37 @@
     li.className = 'failed';
     li.replaceChildren(el('span', { className: 'name', textContent: file.name }), el('p', { className: 'error', role: 'alert', textContent: msg }),
       el('div', { className: 'acts' },
-        el('button', { type: 'button', className: 'link', textContent: 'try again', data: { label: `try ${file.name} again` }, onclick: () => { enqueue(li, file); save(); progress(); next(); } }),
-        el('button', { type: 'button', className: 'link', textContent: 'remove', data: { label: `remove ${file.name}`, remove: '' }, onclick: () => remove(li) })));
+        el('button', { type: 'button', className: 'link', textContent: 'try again', aria: { label: `try ${file.name} again` }, onclick: () => retry(li) }),
+        el('button', { type: 'button', className: 'link', textContent: 'remove', aria: { label: `remove ${file.name}` }, data: { remove: '' }, onclick: () => remove(li) })));
+  };
+
+  const retry = (li) => {
+    enqueue(li, tiles.get(li).file);
+    li.querySelector('button').focus(); // the one pressed is gone
+    save();
+    progress();
+    next();
   };
 
   const next = () => {
     if (sending) return;
     const li = queue.shift();
+    sending = !!li;
     progress();
     if (!li) return;
     const { file, bar, text } = tiles.get(li);
     const finish = (reply, msg) => {
       sending = false;
-      done++;
-      if (reply) showPhoto(li, { url: reply.url, small: reply.small || undefined, w: reply.w, h: reply.h });
-      else fail(li, msg);
-      save();
+      if (tiles.has(li)) { // else it was cancelled
+        done++;
+        const focused = li.contains(document.activeElement);
+        if (reply) showPhoto(li, { url: reply.url, small: reply.small || undefined, w: reply.w, h: reply.h });
+        else fail(li, msg);
+        if (focused) li.querySelector('input, button').focus(); // cancel is gone
+        save();
+      }
       next();
     };
-    sending = true;
     if (maxBytes && file.size > maxBytes) {
       // The server would say so too, but only by hanging up.
       finish(null, `That image is larger than ${Math.floor(maxBytes / (1 << 20))} MB.`);
@@ -198,11 +212,21 @@
     request.upload.onprogress = (e) => { if (e.lengthComputable) bar.value = e.loaded / e.total; };
     request.upload.onload = () => { bar.removeAttribute('value'); text.textContent = 'processing'; };
     request.onload = () => { const r = answer(request.status, request.responseText, request.responseURL); finish(r.photo, r.error); };
-    request.onerror = request.ontimeout = () => finish(null, 'The upload failed. Check your connection and try again.');
+    request.onerror = async () => {
+      // Someone who is signed out gets an answer before the file is through,
+      // which looks the same as a broken connection.
+      let out = false;
+      try { out = signedOut((await fetch(`${base}/admin/posts/new`, { credentials: 'same-origin' })).url); } catch (_) { /* it is the connection */ }
+      finish(null, out ? SIGNED_OUT : 'The upload failed. Check your connection and try again.');
+    };
+    request.onabort = () => finish(null, 'The upload was stopped. Try again.'); // by the browser
     request.open('POST', `${base}/admin/photos`);
     request.setRequestHeader('Accept', 'application/json');
     request.send(body);
   };
+
+  const SIGNED_OUT = 'You’re signed out. Sign in in another tab, then try again.';
+  const signedOut = (url) => new URL(url || location.href).pathname.endsWith('/admin/login');
 
   // What the server said: {photo} or {error}.
   const answer = (code, body, url) => {
@@ -210,7 +234,7 @@
     try { reply = JSON.parse(body); } catch (_) { /* not from ntx, or the sign-in page */ }
     if (code === 201 && reply.url) return { photo: reply };
     if (reply.error) return { error: reply.error };
-    if (new URL(url || location.href).pathname.endsWith('/admin/login')) return { error: 'You’re signed out. Sign in in another tab, then try again.' };
+    if (signedOut(url)) return { error: SIGNED_OUT };
     return { error: 'That didn’t work. Try again in a moment.' };
   };
 
@@ -240,11 +264,12 @@
 
   form.addEventListener('submit', (e) => {
     if (!active() || e.submitter?.value === 'delete') return;
-    const failed = [...tiles.values()].filter((t) => t.failed).length;
+    const failed = failures();
     if (sending || queue.length) {
-      notice.dataset.wait = '1';
+      notice.dataset.why = 'waiting';
       show(notice, 'Wait for the photos to finish uploading.');
     } else if (failed) {
+      notice.dataset.why = 'failed';
       show(notice, failed === 1 ? 'One photo couldn’t be uploaded. Try it again or remove it first.' : `${failed} photos couldn’t be uploaded. Try them again or remove them first.`);
     } else {
       return;
@@ -341,9 +366,10 @@
       frameEl.classList.toggle('fixed', k > 0);
     };
 
+    // Not below 0, where rounding can take it.
     const place = (x, y) => {
-      f.x = clamp(x, 0, 1 - f.w);
-      f.y = clamp(y, 0, 1 - f.h);
+      f.x = Math.max(0, clamp(x, 0, 1 - f.w));
+      f.y = Math.max(0, clamp(y, 0, 1 - f.h));
     };
 
     // Gives the frame the chosen shape around its middle, inside the photo.
@@ -368,7 +394,7 @@
         w = Math.min(Math.max(w, h * k), room.w, room.h * k);
         h = w / k;
       }
-      f = { x: dx < 0 ? from.x - w : dx ? from.x : f.x, y: dy < 0 ? from.y - h : dy ? from.y : f.y, w, h };
+      f = { x: dx < 0 ? Math.max(0, from.x - w) : dx ? from.x : f.x, y: dy < 0 ? Math.max(0, from.y - h) : dy ? from.y : f.y, w, h };
     };
 
     canvas.addEventListener('pointerdown', (e) => {
@@ -507,10 +533,18 @@
 
   // ---- The list as it is now ----
 
-  for (const photo of JSON.parse(field.value || '[]')) {
-    const li = el('li');
-    list.append(li);
-    showPhoto(li, photo);
-  }
-  save();
+  let started = false;
+  const start = () => {
+    if (started) return;
+    started = true;
+    for (const photo of JSON.parse(field.value || '[]')) {
+      const li = el('li');
+      list.append(li);
+      showPhoto(li, photo);
+    }
+    save();
+  };
+  // Someone who comes back to this page finds the field as they left it, but
+  // not before now.
+  window.addEventListener('pageshow', start);
 })();

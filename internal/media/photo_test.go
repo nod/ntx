@@ -139,12 +139,12 @@ func TestWideImagesKeepMore(t *testing.T) {
 		wantW, wantH int // as displayed
 	}{
 		{"a panorama over 50 MP", cheapJPEG(t, 13600, 4000), 4096, 1205},
-		{"2:1 exactly", jpegWith(t, 2200, 1100), 2048, 1024},
-		{"just over 2:1", jpegWith(t, 2202, 1100), 2202, 1100},
-		{"a wide one that fits", jpegWith(t, 4096, 1000), 4096, 1000},
-		{"a tall one", jpegWith(t, 1000, 5000), 410, 2048},
-		{"tall in the file, wide when turned", jpegWith(t, 1000, 5000, turned), 4096, 819},
-		{"wide in the file, tall when turned", jpegWith(t, 5000, 1000, turned), 410, 2048},
+		{"2:1 exactly", jpegWith(t, 2080, 1040), 2048, 1024},
+		{"just over 2:1", jpegWith(t, 2082, 1040), 2082, 1040},
+		{"a wide one that fits", jpegWith(t, 4096, 200), 4096, 200},
+		{"a tall one", jpegWith(t, 500, 2500), 410, 2048},
+		{"tall in the file, wide when turned", jpegWith(t, 500, 5000, turned), 4096, 410},
+		{"wide in the file, tall when turned", jpegWith(t, 2500, 500, turned), 410, 2048},
 	} {
 		if w, h := shown(t, prepare(t, c.in).Data); w != c.wantW || h != c.wantH {
 			t.Errorf("%s: %d×%d, want %d×%d", c.name, w, h, c.wantW, c.wantH)
@@ -160,13 +160,13 @@ func TestSmallCopy(t *testing.T) {
 		wantW, wantH int
 		shrunk       bool
 	}{
-		{"landscape", jpegWith(t, 2400, 1800), 853, 640, true},
-		{"not shrunk itself", jpegWith(t, 1600, 1200), 853, 640, false},
-		{"portrait", jpegWith(t, 1200, 1600), 480, 640, false},
-		{"portrait by its rotation", jpegWith(t, 1600, 1200, turned), 480, 640, false},
-		{"panorama", jpegWith(t, 4400, 1100), 2560, 640, true},
+		{"landscape", jpegWith(t, 2080, 1560), 853, 640, true},
+		{"not shrunk itself", jpegWith(t, 1000, 750), 853, 640, false},
+		{"portrait", jpegWith(t, 750, 1000), 480, 640, false},
+		{"portrait by its rotation", jpegWith(t, 1000, 750, turned), 480, 640, false},
+		{"panorama", jpegWith(t, 4200, 700), 3838, 640, true},
 		{"one pixel too high", jpegWith(t, 900, 641), 899, 640, false},
-		{"opaque PNG", pngWith(t, pattern(1600, 1200)), 853, 640, false},
+		{"opaque PNG", pngWith(t, pattern(1000, 750)), 853, 640, false},
 	} {
 		p := photo(t, c.in)
 		if p.Shrunk != c.shrunk {

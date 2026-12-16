@@ -237,7 +237,7 @@ func mosaicForm(slug, action string, photos any) url.Values {
 // formPhotos is the list the editor in rec starts with.
 func formPhotos(t *testing.T, rec *httptest.ResponseRecorder) []models.Photo {
 	t.Helper()
-	m := regexp.MustCompile(`name="photos" value="([^"]*)"`).FindStringSubmatch(rec.Body.String())
+	m := regexp.MustCompile(`<textarea name="photos" hidden>([^<]*)</textarea>`).FindStringSubmatch(rec.Body.String())
 	if m == nil {
 		t.Fatalf("no photo list in the editor (%d):\n%s", rec.Code, rec.Body.String())
 	}
@@ -379,6 +379,7 @@ func TestPhotoListIsChecked(t *testing.T) {
 		want   models.Photo
 	}{
 		{"sizes", lies(func(p *models.Photo) { p.W, p.H = 9999, -1 }), good},
+		{"a caption of spaces", lies(func(p *models.Photo) { p.Caption = " \u00a0 " }), good},
 		{"sizes of the original", lies(func(p *models.Photo) {
 			p.Original = &models.Original{URL: other.URL, Small: good.Small, W: -5, H: 1, Crop: media.Frame{W: 0.5, H: 1}}
 		}), models.Photo{URL: good.URL, Small: good.Small, W: 1200, H: 900, Original: &models.Original{URL: other.URL, W: 1200, H: 800, Crop: media.Frame{W: 0.5, H: 1}}}},

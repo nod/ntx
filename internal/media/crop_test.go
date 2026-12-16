@@ -116,17 +116,18 @@ func TestCropOnEveryRotation(t *testing.T) {
 
 // A crop follows the same limits as an upload and has a small copy too.
 func TestCropSizes(t *testing.T) {
-	big := jpegWith(t, 4500, 3000)
+	big := jpegWith(t, 4200, 2100)
 	for _, c := range []struct {
 		name         string
 		f            Frame
 		wantW, wantH int
 	}{
-		{"pixels as they are", Frame{0.5, 0.5, 0.25, 0.25}, 1125, 750},
-		{"still too large", Frame{0, 0, 1, 0.9}, 2048, 1229},
-		{"a strip", Frame{0, 0.4, 1, 0.2}, 4096, 546},
-		{"all of it", Frame{0, 0, 1, 1}, 2048, 1365},
-		{"rounding a hair outside", Frame{0.5, 0, 0.5000001, 1}, 1536, 2048},
+		{"pixels as they are", Frame{0.5, 0.5, 0.25, 0.4}, 1050, 840},
+		{"still too large", Frame{0, 0, 0.6, 1}, 2048, 1707},
+		{"a strip", Frame{0, 0.4, 1, 0.2}, 4096, 410},
+		{"all of it", Frame{0, 0, 1, 1}, 2048, 1024},
+		{"rounding a hair outside", Frame{0.5, 0.5, 0.5000001, 0.5}, 2048, 1024},
+		{"and on the other side", Frame{-5e-17, -5e-9, 0.1, 0.1}, 420, 210},
 	} {
 		out := crop(t, big, c.f)
 		if w, h := shown(t, out.Large.Data); w != c.wantW || h != c.wantH {

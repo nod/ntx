@@ -161,7 +161,7 @@ const slack = 1e-6
 // Valid reports whether f is inside a photo, whatever its size.
 func (f Frame) Valid() bool {
 	// Written so that NaN fails.
-	return f.X >= 0 && f.Y >= 0 && f.W > 0 && f.H > 0 && f.X+f.W <= 1+slack && f.Y+f.H <= 1+slack
+	return f.X >= -slack && f.Y >= -slack && f.W > 0 && f.H > 0 && f.X+f.W <= 1+slack && f.Y+f.H <= 1+slack
 }
 
 // on is the frame in src's stored pixels.
@@ -170,7 +170,7 @@ func (fr Frame) on(f *file) (image.Rectangle, error) {
 		return image.Rectangle{}, ErrBadFrame
 	}
 	dw, dh := f.displayed(f.w, f.h)
-	at := func(v float64, n int) int { return min(n, int(math.Round(v*float64(n)))) }
+	at := func(v float64, n int) int { return max(0, min(n, int(math.Round(v*float64(n))))) }
 	r := image.Rect(at(fr.X, dw), at(fr.Y, dh), at(fr.X+fr.W, dw), at(fr.Y+fr.H, dh))
 	if r.Dx() < minCrop || r.Dy() < minCrop {
 		return image.Rectangle{}, ErrBadFrame

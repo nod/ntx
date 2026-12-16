@@ -153,6 +153,10 @@ func (h *Handler) formPhotos(w http.ResponseWriter, r *http.Request, site *model
 	if photos = soundPhotos(photos); len(photos) != sent {
 		return photos, errPhotoList
 	}
+	for i := range photos {
+		// A blank one would leave the photo without any description.
+		photos[i].Caption = strings.TrimSpace(photos[i].Caption)
+	}
 	if err := models.CheckPhotos(photos); err != nil {
 		return photos, err
 	}

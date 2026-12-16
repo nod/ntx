@@ -141,6 +141,10 @@ func ratio(p models.Photo) float64 {
 // 390 px screen.
 const maxPhonePair = 2.2
 
+// minPhonePair is how narrow they may be together. Below that, the two would
+// be higher than the screen, while alone they're kept within it.
+const minPhonePair = 0.6
+
 // phoneShares decides the rows on phones: each photo's share of its row's
 // width, or 0 if it has one to itself. Style sheets can't look at a
 // neighbour's shape, so this can't be left to them.
@@ -149,7 +153,7 @@ func phoneShares(photos []models.Photo) []float64 {
 	for i := 0; i+1 < len(photos); i++ {
 		a, b := photos[i], photos[i+1]
 		sum := ratio(a) + ratio(b)
-		if a.Full || b.Full || sum > maxPhonePair {
+		if a.Full || b.Full || sum > maxPhonePair || sum < minPhonePair {
 			continue
 		}
 		// Rounded down, or the two could be a hair too wide for the row.

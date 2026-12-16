@@ -105,6 +105,8 @@ func TestPhoneRows(t *testing.T) {
 		{"two, then alone", []float64{1, 1, 2}, -1, "0.5000 0.5000 -"},
 		{"full width between", []float64{1, 1, 1}, 1, "- - -"},
 		{"full width first", []float64{1, 1, 1}, 0, "- 0.5000 0.5000"},
+		{"narrow enough to be higher than the screen", []float64{0.25, 0.25}, -1, "- -"},
+		{"just not", []float64{0.3, 0.3}, -1, "0.5000 0.5000"},
 	} {
 		photos := make([]models.Photo, len(c.ratios))
 		for i, r := range c.ratios {

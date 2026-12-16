@@ -80,9 +80,11 @@
 </section>
 {{end}}
 {{/* The list itself is photos.js's work: it starts with what's in the hidden
-     field and keeps that up to date. */}}
+     field and keeps that up to date. It's a textarea because browsers bring
+     back what was in one when the reader returns to the page, like the title
+     and the text. */}}
 {{define "photos"}}<div class="photo-field for-mosaic" data-photos data-base="{{$.BasePath}}" data-max-bytes="{{.MaxUpload}}">
-      <input type="hidden" name="photos" value="{{.Photos}}" autocomplete="off">
+      <textarea name="photos" hidden>{{.Photos}}</textarea>
       <p class="label" id="photos-label">photos</p>
       <p class="hint">Drag to reorder. Captions are optional. The layout is worked out for you. Photos are public as soon as they upload.</p>
       <noscript><p class="notice warn">The photos can only be changed with JavaScript turned on. Saving keeps them as they are.</p></noscript>
@@ -109,7 +111,7 @@
         <div class="stage">
           <div class="canvas">
             <img alt="the whole photo" draggable="false">
-            <div class="frame" tabindex="0" role="group" aria-label="frame" aria-describedby="crop-help">
+            <div class="frame" tabindex="0" role="application" aria-label="frame" aria-describedby="crop-help">
               <i data-edge="nw"></i><i data-edge="n"></i><i data-edge="ne"></i><i data-edge="e"></i><i data-edge="se"></i><i data-edge="s"></i><i data-edge="sw"></i><i data-edge="w"></i>
             </div>
           </div>

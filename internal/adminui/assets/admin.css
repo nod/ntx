@@ -81,6 +81,7 @@ form:has(.types [value=mosaic]:checked) #body { height: 8rem; }
 .chk input { width: auto; margin: 0; vertical-align: middle; }
 .acts { display: flex; flex-wrap: wrap; gap: .25rem .7rem; }
 .acts button { min-width: 1.5rem; min-height: 1.5rem; }
+@media (pointer: coarse) { .acts button { min-width: 2.25rem; min-height: 2.75rem; } }
 
 .cropper { width: min(64rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); padding: 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); overflow: auto; }
 .cropper::backdrop { background: rgb(0 0 0 / .6); }
