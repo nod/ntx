@@ -174,7 +174,9 @@ footer {
 .date { font-size: .8rem; opacity: .6; margin-left: auto; }
 .summary { color: var(--ink-muted); line-height: 1.5; overflow-wrap: anywhere; }
 .post-list .summary { flex: 0 0 100%; margin-top: -.5rem; font-size: .9rem; }
-.blog-post .summary { margin-bottom: .75rem; }
+.blog-post .summary { margin-bottom: .75rem; color: inherit; opacity: .85; }
+/* On a phone the tags have a line of their own: the summary goes first. */
+@media (max-width: 600px) { .post-list .tags { order: 1; } }
 
 /* Blog post */
 .blog-post header { margin-bottom: 2rem; }
