@@ -326,6 +326,11 @@ func TestPhotoListIsChecked(t *testing.T) {
 	e := newEnv(t)
 	c := e.siteAdminCookie()
 	good, other := e.addPhoto(1200, 900, c), e.addPhoto(1200, 800, c)
+	half := media.Frame{W: 0.5, H: 1}
+	cut := readReply(t, e.crop(hostA, other.URL, half, c)).photo()
+	lost := "/media/ffffffffffffffff-x.jpg"
+	lostCut := "/media/" + media.CropName("ffffffffffffffff-x.jpg", "jpg")
+	e.put("a/"+strings.TrimPrefix(lostCut, "/media/"), testJPEG(t, 100, 100))
 	e.put("b/0123456789abcdef-b.jpg", testJPEG(t, 100, 100))
 	e.put("a/0123456789abcdef-broken.jpg", []byte("not a photo"))
 	lies := func(change func(*models.Photo)) []models.Photo {
@@ -341,7 +346,7 @@ func TestPhotoListIsChecked(t *testing.T) {
 		{"another site's", lies(func(p *models.Photo) { p.URL = "/media/0123456789abcdef-b.jpg" }), "photo 2 isn't stored here any more"},
 		{"missing", lies(func(p *models.Photo) { p.URL = "/media/ffffffffffffffff-x.jpg" }), "photo 2 isn't stored here any more"},
 		{"a missing original", lies(func(p *models.Photo) {
-			p.Original = &models.Original{URL: "/media/ffffffffffffffff-x.jpg", Crop: media.Frame{W: 1, H: 1}}
+			p.URL, p.Original = lostCut, &models.Original{URL: lost, Crop: media.Frame{W: 1, H: 1}}
 		}), "photo 2 isn't stored here any more"},
 		{"not a photo", lies(func(p *models.Photo) { p.URL = "/media/0123456789abcdef-broken.jpg" }), "photo 2 can't be read"},
 		{"elsewhere", lies(func(p *models.Photo) { p.URL = "https://example.com/x.jpg" }), "the list of photos was damaged"},
@@ -381,8 +386,12 @@ func TestPhotoListIsChecked(t *testing.T) {
 		{"sizes", lies(func(p *models.Photo) { p.W, p.H = 9999, -1 }), good},
 		{"a caption of spaces", lies(func(p *models.Photo) { p.Caption = " \u00a0 " }), good},
 		{"sizes of the original", lies(func(p *models.Photo) {
-			p.Original = &models.Original{URL: other.URL, Small: good.Small, W: -5, H: 1, Crop: media.Frame{W: 0.5, H: 1}}
-		}), models.Photo{URL: good.URL, Small: good.Small, W: 1200, H: 900, Original: &models.Original{URL: other.URL, W: 1200, H: 800, Crop: media.Frame{W: 0.5, H: 1}}}},
+			*p = cut
+			p.Original = &models.Original{URL: other.URL, Small: good.Small, W: -5, H: 1, Crop: half}
+		}), models.Photo{URL: cut.URL, Small: cut.Small, W: 600, H: 800, Original: &models.Original{URL: other.URL, W: 1200, H: 800, Crop: half}}},
+		{"another photo's original", lies(func(p *models.Photo) {
+			p.Original = &models.Original{URL: other.URL, Crop: half}
+		}), good},
 		{"another photo's small copy", lies(func(p *models.Photo) { p.Small = other.Small }), models.Photo{URL: good.URL, W: 1200, H: 900}},
 		{"a small copy elsewhere", lies(func(p *models.Photo) { p.Small = "https://example.com/x.jpg" }), models.Photo{URL: good.URL, W: 1200, H: 900}},
 		{"a small copy that isn't there", []models.Photo{good, {URL: good.URL, Small: strings.Replace(good.Small, ".jpg", ".png", 1)}}, models.Photo{URL: good.URL, W: 1200, H: 900}},

@@ -5,6 +5,7 @@ package media
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -72,6 +73,24 @@ const (
 
 const idLen = 16
 
+// CropName is a fresh name for a crop of the image called original. Half of
+// its ID is random, and the other half says which image it belongs to, but
+// only to those who know that one's name.
+func CropName(original, ext string) string {
+	name := NewName(stem(original), ext)
+	return name[:idLen/2] + cropMark(name, original) + name[idLen:]
+}
+
+// IsCropOf reports whether name came from CropName(original, …).
+func IsCropOf(name, original string) bool {
+	return IsPhoto(name) && IsPhoto(original) && name[idLen/2:idLen] == cropMark(name, original)
+}
+
+func cropMark(name, original string) string {
+	sum := sha256.Sum256([]byte(name[:idLen/2] + original[:idLen]))
+	return hex.EncodeToString(sum[:])[:idLen/2]
+}
+
 // SmallName is the name of the small copy of the image called name.
 func SmallName(name, ext string) string { return name[:idLen] + "-" + smallStem + "." + ext }
 
@@ -94,9 +113,6 @@ func IsSmallOf(small, name string) bool {
 
 // stem is what a stored name has between its ID and its extension.
 func stem(name string) string { return strings.TrimSuffix(name[idLen+1:], path.Ext(name)) }
-
-// Stem is the part of a stored name that came from the uploaded file's.
-func Stem(name string) string { return stem(name) }
 
 // AltText turns an uploaded file name into markdown-safe alt text: no
 // extension, '_' and '-' as spaces, and nothing that could close the

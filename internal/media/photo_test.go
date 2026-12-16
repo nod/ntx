@@ -132,6 +132,7 @@ func shown(t *testing.T, data []byte) (int, int) {
 }
 
 func TestWideImagesKeepMore(t *testing.T) {
+	heavy(t)
 	turned := exifJPEG(tiffBlock([]tiffEntry{{tag: 0x0112, typ: 3, count: 1, val: []byte{0, 6}}}, nil))
 	for _, c := range []struct {
 		name         string
@@ -153,6 +154,7 @@ func TestWideImagesKeepMore(t *testing.T) {
 }
 
 func TestSmallCopy(t *testing.T) {
+	heavy(t)
 	turned := exifJPEG(tiffBlock([]tiffEntry{{tag: 0x0112, typ: 3, count: 1, val: []byte{0, 6}}}, nil))
 	for _, c := range []struct {
 		name         string

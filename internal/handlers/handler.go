@@ -185,6 +185,8 @@ type Handler struct {
 
 	mu     sync.Mutex
 	caches map[string]*TemplateCache // by theme name
+
+	images perPerson // who is uploading or cropping
 }
 
 func New(d Deps) *Handler {

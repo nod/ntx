@@ -1,37 +1,67 @@
 package media
 
 import (
+	"bufio"
 	"bytes"
 	"compress/zlib"
 	"encoding/binary"
 	"hash/crc32"
 	"io"
+	"slices"
 )
 
 // walkJPEG calls fn with each marker segment before the first scan (marker
 // byte, and the segment from its 0xff through its payload) until fn returns
-// false or the scan starts.
+// false or the scan starts. seg is only good until fn returns.
 func walkJPEG(data []byte, fn func(marker byte, seg []byte) bool) {
-	for i := 2; i+4 <= len(data) && data[i] == 0xff; {
-		m := data[i+1]
-		switch {
-		case m == 0xff: // fill byte
-			i++
+	readJPEG(bufio.NewReader(bytes.NewReader(data)), fn)
+}
+
+// readJPEG is walkJPEG for a file that isn't in memory. It finds the segments
+// exactly like Go's decoder, junk between them included. Otherwise a file
+// could have one frame for the decoder, and another for whoever works out if
+// there's enough memory for it.
+func readJPEG(r *bufio.Reader, fn func(marker byte, seg []byte) bool) {
+	var b [2]byte
+	var buf []byte
+	if _, err := io.ReadFull(r, b[:]); err != nil || b != [2]byte{0xff, 0xd8} {
+		return
+	}
+	for {
+		if _, err := io.ReadFull(r, b[:]); err != nil {
+			return
+		}
+		var err error
+		for b[0] != 0xff && err == nil {
+			b[0] = b[1]
+			b[1], err = r.ReadByte()
+		}
+		m := b[1]
+		if m == 0 && err == nil {
 			continue
-		case m == 0xda || m == 0xd9: // start of scan, end of image
+		}
+		for m == 0xff && err == nil { // fill bytes
+			m, err = r.ReadByte()
+		}
+		if m == 0xd9 || err != nil { // end of image
 			return
-		case m == 0x01 || (m >= 0xd0 && m <= 0xd7): // no length
-			i += 2
+		}
+		if m >= 0xd0 && m <= 0xd7 { // no length
 			continue
 		}
-		n := int(binary.BigEndian.Uint16(data[i+2:]))
-		if n < 2 || i+2+n > len(data) {
+		if _, err := io.ReadFull(r, b[:]); err != nil {
 			return
 		}
-		if !fn(m, data[i:i+2+n]) {
+		n := int(binary.BigEndian.Uint16(b[:]))
+		if n < 2 || m == 0xda { // start of scan
 			return
 		}
-		i += 2 + n
+		buf = slices.Grow(buf[:0], 2+n)
+		seg := buf[:2+n]
+		seg[0], seg[1], seg[2], seg[3] = 0xff, m, b[0], b[1]
+		if _, err := io.ReadFull(r, seg[4:]); err != nil || !fn(m, seg) {
+			return
+		}
 	}
 }
 
@@ -47,28 +77,6 @@ func jpegMetadata(data []byte) []byte {
 		return true
 	})
 	return out
-}
-
-// jpegFrame reads the start-of-frame segment: whether the JPEG is
-// progressive, and each component's sampling byte (horizontal factor in the
-// high nibble, vertical in the low). It returns no sampling if there's no
-// readable frame.
-func jpegFrame(data []byte) (progressive bool, sampling []byte) {
-	walkJPEG(data, func(m byte, seg []byte) bool {
-		if m < 0xc0 || m > 0xc2 { // baseline, extended, progressive
-			return true
-		}
-		body := seg[4:] // precision, height, width, count, then 3 bytes a component
-		if len(body) < 6 || len(body) < 6+3*int(body[5]) {
-			return false
-		}
-		progressive = m == 0xc2
-		for k := 0; k < int(body[5]); k++ {
-			sampling = append(sampling, body[6+3*k+1])
-		}
-		return false
-	})
-	return progressive, sampling
 }
 
 // spliceJPEG puts meta right after enc's SOI.
@@ -100,16 +108,6 @@ func walkPNG(data []byte, fn func(typ string, off int, raw []byte) bool) {
 	}
 }
 
-// pngInterlaced reports whether data's IHDR asks for Adam7 interlacing.
-func pngInterlaced(data []byte) bool {
-	interlaced := false
-	walkPNG(data, func(typ string, _ int, raw []byte) bool {
-		interlaced = typ == "IHDR" && len(raw) >= 8+13 && raw[8+12] != 0
-		return false
-	})
-	return interlaced
-}
-
 // isAPNG reports whether data is an animated PNG: acTL comes before IDAT.
 func isAPNG(data []byte) bool {
 	found := false
@@ -120,17 +118,38 @@ func isAPNG(data []byte) bool {
 	return found
 }
 
-// pngMetadata returns the original's kept chunks, verbatim, in order.
+// pngMetadata returns the original's kept chunks, verbatim, in order, but
+// for what lateEXIF returns.
 func pngMetadata(data []byte) []byte {
 	var out []byte
+	pixels := false
 	walkPNG(data, func(typ string, _ int, raw []byte) bool {
-		if keptPNGChunks[typ] {
+		pixels = pixels || typ == "IDAT"
+		if keptPNGChunks[typ] && !(pixels && typ == "eXIf") {
 			out = append(out, raw...)
 		}
 		return true
 	})
 	return out
 }
+
+// lateEXIF is the EXIF chunk of a PNG that has it after its pixels, where
+// browsers don't follow it.
+func lateEXIF(data []byte) []byte {
+	var out []byte
+	pixels := false
+	walkPNG(data, func(typ string, _ int, raw []byte) bool {
+		pixels = pixels || typ == "IDAT"
+		if pixels && typ == "eXIf" {
+			out = raw
+		}
+		return out == nil
+	})
+	return out
+}
+
+// pngEnd is the last chunk of every PNG.
+var pngEnd = pngChunkBytes("IEND", nil)
 
 // splicePNG puts meta before enc's first IDAT chunk.
 func splicePNG(enc, meta []byte) []byte {
@@ -191,7 +210,7 @@ func colourProfile(data []byte, ext string) []byte {
 		walkJPEG(data, func(m byte, seg []byte) bool {
 			if m == 0xe2 && bytes.HasPrefix(seg[4:], iccHeader) && len(seg) > 4+len(iccHeader)+2 {
 				body := seg[4+len(iccHeader):]
-				parts[body[0]] = body[2:]
+				parts[body[0]] = bytes.Clone(body[2:])
 			}
 			return true
 		})

@@ -1,14 +1,17 @@
 package media
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"image"
 	"image/jpeg"
 	"image/png"
 	"io"
 	"math"
+	"net/http"
 
 	"golang.org/x/image/draw"
 )
@@ -57,7 +60,7 @@ func PreparePhoto(ctx context.Context, data []byte) (*Photo, error) {
 		return nil, err
 	}
 	defer done()
-	src, err := f.decode()
+	src, err := f.decode(ctx)
 	if err != nil {
 		if f.Ext == "webp" { // only its header was ever checked
 			return asIs, nil
@@ -227,7 +230,7 @@ func Crop(ctx context.Context, load func() ([]byte, error), frame Frame) (*Photo
 	if err != nil {
 		return nil, err
 	}
-	src, err := f.decode()
+	src, err := f.decode(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -257,24 +260,75 @@ func Crop(ctx context.Context, load func() ([]byte, error), frame Frame) (*Photo
 	return p, err
 }
 
-// Size reads how large a stored image is, the way it's displayed. It reads
-// no more of r than it has to.
+// Size reads how large a stored image is, the way it's displayed. It holds
+// only what it needs of the file: it isn't in the queue, and a file can have
+// megabytes of other data first.
 func Size(r io.Reader) (w, h int, err error) {
-	head, err := io.ReadAll(io.LimitReader(r, 256<<10))
-	if err != nil {
-		return 0, 0, err
-	}
-	f, err := inspect(head)
-	if errors.Is(err, ErrUnreadable) { // a lot of metadata comes first
-		rest, rerr := io.ReadAll(r)
-		if rerr != nil {
-			return 0, 0, rerr
-		}
-		f, err = inspect(append(head, rest...))
+	in := &noting{r: r}
+	f, err := inspect(brief(bufio.NewReader(in)))
+	if in.err != nil {
+		return 0, 0, in.err
 	}
 	if err != nil {
 		return 0, 0, err
 	}
 	w, h = f.displayed(f.w, f.h)
 	return w, h, nil
+}
+
+// noting remembers why its reader failed.
+type noting struct {
+	r   io.Reader
+	err error
+}
+
+func (n *noting) Read(p []byte) (int, error) {
+	m, err := n.r.Read(p)
+	if err != nil && err != io.EOF {
+		n.err = err
+	}
+	return m, err
+}
+
+// brief is an image file cut down to what inspect looks at.
+func brief(r *bufio.Reader) []byte {
+	start, _ := r.Peek(512)
+	switch http.DetectContentType(start) {
+	case "image/jpeg":
+		out, exif := []byte{0xff, 0xd8}, false
+		readJPEG(r, func(m byte, seg []byte) bool {
+			frame := m >= 0xc0 && m <= 0xc2
+			if frame || !exif && m == 0xe1 && bytes.HasPrefix(seg[4:], exifHeader) {
+				out = append(out, seg...)
+				exif = exif || !frame
+			}
+			return true
+		})
+		return append(out, 0xff, 0xda, 0, 2)
+	case "image/png":
+		out := make([]byte, 8, 1<<10)
+		io.ReadFull(r, out)
+		for {
+			head, err := r.Peek(8)
+			if err != nil {
+				return out
+			}
+			n, typ := int64(binary.BigEndian.Uint32(head))+12, string(head[4:])
+			if typ == "IDAT" {
+				return out
+			}
+			if n <= maxEXIF+12 && (typ == "IHDR" || typ == "PLTE" || typ == "eXIf") {
+				chunk := make([]byte, n)
+				_, err = io.ReadFull(r, chunk)
+				out = append(out, chunk...)
+			} else {
+				_, err = io.CopyN(io.Discard, r, n)
+			}
+			if err != nil {
+				return out
+			}
+		}
+	}
+	out, _ := io.ReadAll(io.LimitReader(r, 64<<10))
+	return out
 }

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/nod/ntx/internal/auth"
 	"github.com/nod/ntx/internal/media"
 	"github.com/nod/ntx/internal/models"
 )
@@ -20,6 +21,11 @@ import (
 // photo had to be shrunk, the upload is kept as well, for sharper crops.
 func (h *Handler) PhotoUpload(w http.ResponseWriter, r *http.Request) {
 	h.serve(w, r, func(w http.ResponseWriter, r *http.Request, site *models.Site) {
+		done, err := h.images.take(r.Context(), auth.ActorFrom(r).User.ID)
+		if err != nil {
+			return // they're gone
+		}
+		defer done()
 		data, filename, uerr := h.receiveUpload(w, r)
 		if uerr != nil {
 			uerr.write(w)
@@ -33,7 +39,7 @@ func (h *Handler) PhotoUpload(w http.ResponseWriter, r *http.Request) {
 		if !p.Shrunk {
 			data = nil
 		}
-		h.storePhoto(w, r, site, filename, p, data)
+		h.storePhoto(w, r, site, media.NewName(filename, p.Large.Ext), p, data)
 	})
 }
 
@@ -47,7 +53,8 @@ var (
 // it is, so that the crop can be changed or undone.
 func (h *Handler) PhotoCrop(w http.ResponseWriter, r *http.Request) {
 	h.serve(w, r, func(w http.ResponseWriter, r *http.Request, site *models.Site) {
-		extendDeadlines(w, processingDeadline)
+		// Reading the form comes before there's more time than usual.
+		limitForm(w, r, 64<<10)
 		name, ok := photoName(r.FormValue("url"))
 		if !ok {
 			errPhotoGone.write(w)
@@ -61,6 +68,13 @@ func (h *Handler) PhotoCrop(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		extendDeadlines(w, processingDeadline)
+		done, err := h.images.take(r.Context(), auth.ActorFrom(r).User.ID)
+		if err != nil {
+			return // they're gone
+		}
+		defer done()
+		extendDeadlines(w, processingDeadline)
 		p, err := media.Crop(r.Context(), func() ([]byte, error) { return h.readOriginal(r.Context(), site, name) }, f)
 		switch {
 		case errors.Is(err, media.ErrNotFound):
@@ -72,7 +86,7 @@ func (h *Handler) PhotoCrop(w http.ResponseWriter, r *http.Request) {
 		case err != nil:
 			imageError(site, err).write(w)
 		default:
-			h.storePhoto(w, r, site, media.Stem(name)+".jpg", p, nil)
+			h.storePhoto(w, r, site, media.CropName(name, p.Large.Ext), p, nil)
 		}
 	})
 }
@@ -97,10 +111,10 @@ func (h *Handler) readOriginal(ctx context.Context, site *models.Site, name stri
 	return io.ReadAll(obj.Content)
 }
 
-// storePhoto stores a photo's files and answers with what the editor needs
-// to list it. upload, if set, is kept for crops. The photo itself goes last,
+// storePhoto stores a photo's files, the photo itself as name, and answers
+// with what the editor needs to list it. upload, if set, is kept for crops. The photo itself goes last,
 // so that it's never there without the others.
-func (h *Handler) storePhoto(w http.ResponseWriter, r *http.Request, site *models.Site, filename string, p *media.Photo, upload []byte) {
+func (h *Handler) storePhoto(w http.ResponseWriter, r *http.Request, site *models.Site, name string, p *media.Photo, upload []byte) {
 	width, height, err := media.Size(bytes.NewReader(p.Large.Data))
 	if err != nil {
 		imageError(site, err).write(w)
@@ -110,7 +124,7 @@ func (h *Handler) storePhoto(w http.ResponseWriter, r *http.Request, site *model
 		name string
 		*media.Prepared
 	}
-	name, small := media.NewName(filename, p.Large.Ext), ""
+	var small string
 	var files []file
 	if upload != nil {
 		files = append(files, file{media.UploadName(name), &media.Prepared{Data: upload, ContentType: p.Large.ContentType}})
@@ -146,7 +160,7 @@ func (h *Handler) formPhotos(w http.ResponseWriter, r *http.Request, site *model
 	if raw == "" {
 		return nil, nil
 	}
-	if json.Unmarshal([]byte(raw), &photos) != nil || photos == nil {
+	if photos, err = readPhotoList(raw); err != nil {
 		return nil, errPhotoList
 	}
 	sent := len(photos)
@@ -179,8 +193,47 @@ func (h *Handler) formPhotos(w http.ResponseWriter, r *http.Request, site *model
 	return checked, nil
 }
 
+// maxPostForm is the most a post's form can have, whatever its encoding. It's
+// Go's own limit for the usual one.
+const maxPostForm = 10 << 20
+
+func limitForm(w http.ResponseWriter, r *http.Request, n int64) {
+	r.Body = http.MaxBytesReader(w, r.Body, n)
+}
+
+// shownPhotos is how many photos of a list that's too long the editor shows
+// again. A form has room for millions of empty ones.
+const shownPhotos = 4 * models.MaxPhotos
+
+// readPhotoList decodes the first shownPhotos of a photo list, one at a time.
+func readPhotoList(raw string) ([]models.Photo, error) {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	if start, err := dec.Token(); err != nil || start != json.Delim('[') {
+		return nil, errPhotoList
+	}
+	photos := []models.Photo{}
+	for dec.More() {
+		if len(photos) == shownPhotos {
+			return photos, nil
+		}
+		var p models.Photo
+		if err := dec.Decode(&p); err != nil {
+			return nil, err
+		}
+		photos = append(photos, p)
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errPhotoList
+	}
+	return photos, nil
+}
+
 // soundPhotos leaves out photos whose addresses can't be a photo's or whose
-// frame can't be a crop's, and small copies that can't belong to them.
+// frame can't be a crop's, and small copies and originals that can't belong
+// to them.
 func soundPhotos(photos []models.Photo) []models.Photo {
 	ok := func(address string, small *string) bool {
 		name, ok := photoName(address)
@@ -199,11 +252,21 @@ func soundPhotos(photos []models.Photo) []models.Photo {
 			if !ok(o.URL, &o.Small) || !o.Crop.Valid() {
 				continue
 			}
-			p.Original = &o
+			if p.Original = &o; !isCropOf(p.URL, o.URL) {
+				p.Original = nil
+			}
 		}
 		sound = append(sound, p)
 	}
 	return sound
+}
+
+// isCropOf reports whether PhotoCrop made the photo at address from the one
+// at original.
+func isCropOf(address, original string) bool {
+	name, _ := photoName(address)
+	from, _ := photoName(original)
+	return media.IsCropOf(name, from)
 }
 
 // photoFile is what the server knows about a photo's files.

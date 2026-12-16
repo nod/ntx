@@ -316,6 +316,16 @@ func TestPreparePassThrough(t *testing.T) {
 	}
 }
 
+// heavy skips a test of large images under the race detector, which makes
+// them twenty times as slow. They're processed on one goroutine, and CI runs
+// all tests without it too.
+func heavy(t *testing.T) {
+	t.Helper()
+	if raceEnabled {
+		t.Skip("too slow with the race detector")
+	}
+}
+
 func TestPrepareRejectsTypes(t *testing.T) {
 	for _, in := range []string{
 		`<svg xmlns="http://www.w3.org/2000/svg"></svg>`,

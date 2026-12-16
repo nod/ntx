@@ -6,13 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/color"
 	_ "image/gif" // decoder registration
 	"image/jpeg"
 	"image/png"
+	"io"
 	"math"
 	"net/http"
 	"runtime/debug"
+	"time"
 
 	"golang.org/x/image/draw"
 	"golang.org/x/image/math/f64"
@@ -33,6 +34,12 @@ const (
 	// encodings take far more than 4 bytes a pixel to decode.
 	MaxDecodeBytes = 200 << 20
 )
+
+// decodeTime is how long decoding an image may take, and as much again for
+// every 25 megapixels. A large photo takes a few seconds, on a small server
+// perhaps five times that. But a progressive JPEG of a few KB can have the
+// decoder go over its pixels for hours, while everyone else waits.
+var decodeTime = 15 * time.Second
 
 var (
 	ErrUnsupported   = errors.New("unsupported image type")
@@ -107,21 +114,43 @@ func inspect(data []byte) (*file, error) {
 	return &file{Prepared{Data: data, Ext: ext, ContentType: ct}, cfg, cfg.Width, cfg.Height, orientation(data, ext)}, nil
 }
 
-// decode decodes f in full, if that doesn't take too much memory. The caller
-// has the turn.
-func (f *file) decode() (image.Image, error) {
+// decode decodes f in full, if that doesn't take too much memory or time. It
+// stops when ctx ends. The caller has the turn.
+func (f *file) decode(ctx context.Context) (image.Image, error) {
 	if err := f.affordable(); err != nil {
 		return nil, err
 	}
-	img, _, err := image.Decode(bytes.NewReader(f.Data))
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUnreadable, err)
+	limited, cancel := context.WithTimeout(ctx, decodeTime+decodeTime*time.Duration(f.w*f.h/1e6)/25)
+	defer cancel()
+	img, _, err := image.Decode(&stoppable{limited, bytes.NewReader(f.Data)})
+	switch {
+	case err == nil:
+		return img, nil
+	case ctx.Err() != nil:
+		return nil, ctx.Err()
+	case limited.Err() != nil:
+		return nil, ErrTooCostly
 	}
-	return img, nil
+	return nil, fmt.Errorf("%w: %v", ErrUnreadable, err)
+}
+
+// stoppable reads from r until ctx ends, and a decoder that reads a file
+// through it ends with it. It gives out little at a time, because a few
+// bytes can mean a lot of work.
+type stoppable struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (s *stoppable) Read(p []byte) (int, error) {
+	if err := s.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return s.r.Read(p[:min(len(p), 512)])
 }
 
 func (f *file) affordable() error {
-	if decodeCost(f.Data, f.Ext, f.cfg) > MaxDecodeBytes {
+	if f.decodeCost() > MaxDecodeBytes {
 		return ErrTooCostly
 	}
 	return nil
@@ -189,7 +218,7 @@ func Prepare(ctx context.Context, data []byte) (*Prepared, error) {
 		return nil, err
 	}
 	defer done()
-	src, err := f.decode()
+	src, err := f.decode(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -225,6 +254,11 @@ func (f *file) large(src image.Image) (*Prepared, image.Image, error) {
 		return nil, nil, err
 	}
 	p.Data = splicePNG(buf.Bytes(), pngMetadata(f.Data))
+	if late := lateEXIF(f.Data); late != nil {
+		// It has no effect where it is, so it has to stay there.
+		end := len(p.Data) - len(pngEnd)
+		p.Data = append(append(p.Data[:end:end], late...), pngEnd...)
+	}
 	return &p, dst, nil
 }
 
@@ -243,63 +277,4 @@ func resample(dst draw.Image, src image.Image, sr image.Rectangle) {
 		0, sy, float64(dr.Min.Y) - sy*float64(sr.Min.Y),
 	}
 	draw.CatmullRom.Transform(dst, s2d, src, sr, draw.Src, nil)
-}
-
-// decodeCost estimates the bytes Go's decoders allocate to decode data in
-// full, from its header alone.
-func decodeCost(data []byte, ext string, cfg image.Config) int64 {
-	px := int64(cfg.Width) * int64(cfg.Height)
-	switch ext {
-	case "jpg":
-		return jpegCost(data, px)
-	case "png":
-		cost := px * bytesPerPixel(cfg.ColorModel)
-		if pngInterlaced(data) {
-			cost += cost / 2 // each pass is decoded on its own, then merged in
-		}
-		return cost
-	}
-	return px * 8
-}
-
-// bytesPerPixel is what the image type the decoder returns for m holds.
-func bytesPerPixel(m color.Model) int64 {
-	if _, ok := m.(color.Palette); ok {
-		return 1
-	}
-	switch m {
-	case color.GrayModel:
-		return 1
-	case color.Gray16Model:
-		return 2
-	case color.RGBAModel, color.NRGBAModel:
-		return 4
-	}
-	return 8 // RGBA64, NRGBA64, or anything unexpected
-}
-
-// jpegCost: image/jpeg holds one plane per component at that component's
-// sampling (and, for a 4-component image, a CMYK copy as well), and a
-// progressive JPEG also keeps every DCT coefficient as an int32: 4 more
-// bytes per sample.
-func jpegCost(data []byte, px int64) int64 {
-	progressive, sampling := jpegFrame(data)
-	if len(sampling) == 0 {
-		return px * 16
-	}
-	var hmax, vmax, sum int64 = 1, 1, 0
-	for _, s := range sampling {
-		h, v := int64(s>>4), int64(s&0x0f)
-		hmax, vmax = max(hmax, h), max(vmax, v)
-		sum += h * v
-	}
-	samples := px * sum / (hmax * vmax)
-	cost := samples
-	if len(sampling) == 4 {
-		cost += 4 * px
-	}
-	if progressive {
-		cost += 4 * samples
-	}
-	return cost
 }

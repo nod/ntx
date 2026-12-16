@@ -110,12 +110,14 @@ func TestCropOnEveryRotation(t *testing.T) {
 	for o := 5; o <= 8; o++ {
 		check(fmt.Sprint("orientation ", o), quarters(400, 300), o, 180, 280)
 	}
+	heavy(t)
 	check("shrunk", quarters(3600, 2400), 1, 2048, 1593)
 	check("shrunk and turned", quarters(4000, 2400), 8, 1053, 2048)
 }
 
 // A crop follows the same limits as an upload and has a small copy too.
 func TestCropSizes(t *testing.T) {
+	heavy(t)
 	big := jpegWith(t, 4200, 2100)
 	for _, c := range []struct {
 		name         string
@@ -298,6 +300,7 @@ func cheapJPEG(t *testing.T, w, h int) []byte {
 // Two people cropping large photos at once need no more memory than one: for
 // 32 megapixels, 48 MB for the photo and 22 for the crop.
 func TestTwoLargeCropsAtOnce(t *testing.T) {
+	heavy(t)
 	// Go collects garbage when it sees fit. Without that, what one crop
 	// leaves behind is only gone if its turn ended with a collection.
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))

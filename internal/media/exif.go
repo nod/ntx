@@ -24,6 +24,10 @@ var droppedTags = map[uint16]bool{
 	0x0201: true, 0x0202: true, 0x02bc: true, 0x8649: true, 0x927c: true,
 }
 
+// maxEXIF is the longest EXIF block a JPEG can hold. The other formats have
+// no such limit, but nothing sensible is longer.
+const maxEXIF = 0xffff
+
 // maxKeptValue is the longest value scrubTIFF keeps. Ordinary ones are far
 // shorter, and no preview is.
 const maxKeptValue = 1 << 10
@@ -62,7 +66,7 @@ func tiffDir(b []byte, o binary.ByteOrder, off uint32) []byte {
 // anything unusual is 1, upright.
 func tiffOrientation(b []byte) int {
 	o := tiffOrder(b)
-	if o == nil {
+	if o == nil || len(b) > maxEXIF {
 		return 1
 	}
 	for e := range slices.Chunk(tiffDir(b, o, o.Uint32(b[4:])), 12) {
@@ -83,9 +87,12 @@ func tiffOrientation(b []byte) int {
 // empty block, at the same offsets, instead of looking for what isn't. An
 // orientation in it becomes the given one. It returns nil if b isn't
 // readable as EXIF.
+//
+// There are at most four directories in an EXIF block, each in its place. b
+// may well claim to have more: it's whatever someone uploaded.
 func scrubTIFF(b []byte, orientation int) []byte {
 	o := tiffOrder(b)
-	if o == nil {
+	if o == nil || len(b) > maxEXIF {
 		return nil
 	}
 	out := make([]byte, len(b))
@@ -98,9 +105,12 @@ func scrubTIFF(b []byte, orientation int) []byte {
 		end = max(end, int(off+n))
 		return true
 	}
+	// inside says in which directory another one's pointer may be. Each is
+	// followed once.
+	inside := map[uint16]uint16{tagExif: 0, tagGPS: 0, tagInterop: tagExif}
 	seen := map[uint32]bool{}
-	var dir func(off uint32) bool
-	dir = func(off uint32) bool {
+	var dir func(off uint32, which uint16) bool
+	dir = func(off uint32, which uint16) bool {
 		entries := tiffDir(b, o, off)
 		if entries == nil || off < 8 || seen[off] {
 			return false
@@ -116,7 +126,11 @@ func scrubTIFF(b []byte, orientation int) []byte {
 			n := int64(tiffTypeSize[typ]) * int64(count)
 			switch {
 			case tag == tagExif || tag == tagGPS || tag == tagInterop:
-				if !dir(val) {
+				if in, left := inside[tag]; !left || in != which {
+					continue
+				}
+				delete(inside, tag)
+				if !dir(val, tag) {
 					continue
 				}
 			case n == 0 || n > maxKeptValue:
@@ -141,7 +155,7 @@ func scrubTIFF(b []byte, orientation int) []byte {
 		}
 		return true
 	}
-	if !dir(o.Uint32(b[4:])) {
+	if !dir(o.Uint32(b[4:]), 0) {
 		return nil
 	}
 	return out[:end]
@@ -163,7 +177,7 @@ func exifData(data []byte, ext string) []byte {
 	case "jpg":
 		walkJPEG(data, func(m byte, seg []byte) bool {
 			if m == 0xe1 && bytes.HasPrefix(seg[4:], exifHeader) {
-				exif = seg[4+len(exifHeader):]
+				exif = bytes.Clone(seg[4+len(exifHeader):])
 			}
 			return exif == nil
 		})
@@ -186,9 +200,10 @@ func exifData(data []byte, ext string) []byte {
 }
 
 // orientation is how browsers turn an image for display. They follow a
-// JPEG's and a PNG's EXIF data, but not a WebP's.
+// JPEG's and a PNG's EXIF data, but not a WebP's, nor any that comes after a
+// PNG's pixels.
 func orientation(data []byte, ext string) int {
-	if ext != "jpg" && ext != "png" {
+	if ext != "jpg" && (ext != "png" || lateEXIF(data) != nil) {
 		return 1
 	}
 	return tiffOrientation(exifData(data, ext))

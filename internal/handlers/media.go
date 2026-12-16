@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/nod/ntx/internal/auth"
 	"github.com/nod/ntx/internal/media"
 	"github.com/nod/ntx/internal/models"
 	"github.com/nod/ntx/internal/mosaic"
@@ -69,7 +70,7 @@ var (
 )
 
 // receiveUpload reads an uploaded image within the upload limit, and leaves
-// time to process it.
+// time to process it. The caller has the person's turn.
 func (h *Handler) receiveUpload(w http.ResponseWriter, r *http.Request) ([]byte, string, *uploadError) {
 	extendDeadlines(w, mediaDeadline)
 	r.Body = http.MaxBytesReader(w, r.Body, h.d.MaxUploadBytes+multipartAllowance)
@@ -84,6 +85,11 @@ func (h *Handler) receiveUpload(w http.ResponseWriter, r *http.Request) ([]byte,
 // answers with the markdown pieces to insert.
 func (h *Handler) MediaUpload(w http.ResponseWriter, r *http.Request) {
 	h.serve(w, r, func(w http.ResponseWriter, r *http.Request, site *models.Site) {
+		done, err := h.images.take(r.Context(), auth.ActorFrom(r).User.ID)
+		if err != nil {
+			return // they're gone
+		}
+		defer done()
 		data, filename, uerr := h.receiveUpload(w, r)
 		if uerr != nil {
 			uerr.write(w)
@@ -197,5 +203,13 @@ func (h *Handler) readUpload(r *http.Request) ([]byte, string, *uploadError) {
 	case err != nil:
 		return nil, "", errNoFile
 	}
-	return data, part.FileName(), nil
+	filename := part.FileName()
+	// Only once all of the request is read does the server notice that the
+	// person left, and give up.
+	if _, err := io.Copy(io.Discard, r.Body); errors.As(err, &tooBig) {
+		return nil, "", h.tooBig()
+	} else if err != nil {
+		return nil, "", errNoFile
+	}
+	return data, filename, nil
 }

@@ -224,6 +224,7 @@ func (h *Handler) NewPost(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) CreatePost(w http.ResponseWriter, r *http.Request) {
 	h.serve(w, r, func(w http.ResponseWriter, r *http.Request, site *models.Site) {
+		limitForm(w, r, maxPostForm)
 		a := auth.ActorFrom(r)
 		post := postFromForm(r)
 		post.Published = r.FormValue("action") == "publish"
@@ -273,6 +274,7 @@ func (h *Handler) UpdatePost(w http.ResponseWriter, r *http.Request) {
 		}
 		a := auth.ActorFrom(r)
 		ps := h.posts(site)
+		limitForm(w, r, maxPostForm)
 		action := r.FormValue("action")
 		if action == "delete" {
 			if !authz.CanDeletePost(a, existing) {
