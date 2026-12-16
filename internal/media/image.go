@@ -25,8 +25,9 @@ const (
 	// MaxWideSide is MaxSide for an image displayed more than twice as wide
 	// as it is high: a panorama across the page is soft at 2048 px.
 	MaxWideSide = 4096
-	// MaxPixels caps width × height before any full decode.
-	MaxPixels = 80_000_000
+	// MaxPixels caps width × height before any full decode. It's 80
+	// megapixels as cameras count them: those make up to 10368×7776.
+	MaxPixels = 81_000_000
 	// MaxDecodeBytes caps the memory one full decode may take, as estimated
 	// by decodeCost before decoding. Pixels alone aren't enough: some
 	// encodings take far more than 4 bytes a pixel to decode.

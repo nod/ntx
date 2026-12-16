@@ -330,11 +330,14 @@ func TestPrepareRejectsTypes(t *testing.T) {
 }
 
 func TestPrepareRejectsTooManyPixels(t *testing.T) {
-	if _, err := Prepare(t.Context(), pngHeaderOnly(10000, 8001)); !errors.Is(err, ErrTooManyPixels) {
-		t.Errorf("10000×8001: %v, want ErrTooManyPixels", err)
+	if _, err := Prepare(t.Context(), pngHeaderOnly(10000, 8101)); !errors.Is(err, ErrTooManyPixels) {
+		t.Errorf("10000×8101: %v, want ErrTooManyPixels", err)
 	}
-	if _, err := Prepare(t.Context(), pngHeaderOnly(10000, 8000)); errors.Is(err, ErrTooManyPixels) {
-		t.Errorf("10000×8000 is at the cap but got %v", err)
+	// What cameras call 80 megapixels.
+	for _, size := range [][2]uint32{{10368, 7776}, {10328, 7760}, {10000, 8000}} {
+		if _, err := Prepare(t.Context(), pngHeaderOnly(size[0], size[1])); errors.Is(err, ErrTooManyPixels) {
+			t.Errorf("%d×%d: %v", size[0], size[1], err)
+		}
 	}
 }
 
@@ -349,7 +352,7 @@ func TestPrepareRefusesCostlyDecode(t *testing.T) {
 		{"16-bit PNG, 49 MP", pngHeader(7000, 7000, 16)},
 		{"progressive 4:4:4 JPEG, 49 MP", jpegHeader(0xc2, 7000, 7000, 0x11, 0x11, 0x11)},
 		{"progressive 4:2:0 JPEG, 54 MP", jpegHeader(0xc2, 13500, 4000, 0x22, 0x11, 0x11)},
-		{"4:4:4 JPEG, 80 MP", jpegHeader(0xc0, 16000, 5000, 0x11, 0x11, 0x11)},
+		{"4:4:4 JPEG, 81 MP", jpegHeader(0xc0, 16200, 5000, 0x11, 0x11, 0x11)},
 	} {
 		if _, err := Prepare(t.Context(), c.in); !errors.Is(err, ErrTooCostly) {
 			t.Errorf("%s: %v, want ErrTooCostly", c.name, err)
@@ -360,8 +363,8 @@ func TestPrepareRefusesCostlyDecode(t *testing.T) {
 		in   []byte
 	}{
 		{"baseline 4:2:0 JPEG, 49 MP", jpegHeader(0xc0, 7000, 7000, 0x22, 0x11, 0x11)},
-		{"baseline 4:2:0 JPEG, 80 MP", jpegHeader(0xc0, 16000, 5000, 0x22, 0x11, 0x11)},
-		{"baseline 4:2:2 JPEG, 80 MP", jpegHeader(0xc0, 16000, 5000, 0x21, 0x11, 0x11)},
+		{"baseline 4:2:0 JPEG, 81 MP", jpegHeader(0xc0, 16200, 5000, 0x22, 0x11, 0x11)},
+		{"baseline 4:2:2 JPEG, 81 MP", jpegHeader(0xc0, 16200, 5000, 0x21, 0x11, 0x11)},
 		{"progressive 4:2:0 JPEG, 24 MP", jpegHeader(0xc2, 6000, 4000, 0x22, 0x11, 0x11)},
 		{"8-bit PNG, 49 MP", pngHeader(7000, 7000, 8)},
 	} {

@@ -46,6 +46,9 @@ function imageUploads(field) {
   const input = document.querySelector(`input[type=file][data-upload-input="${field.id}"]`);
   const pick = document.querySelector(`[data-upload-pick="${field.id}"]`);
   const waitMsg = 'Wait for images to finish uploading.';
+  // A new post can be a mosaic instead; photos.js takes its files.
+  const mosaic = document.querySelector('input[name=kind][value=mosaic]');
+  const aside = () => mosaic && mosaic.checked;
   let counter = 0;
   let pending = 0;
   let focused = false;
@@ -146,7 +149,7 @@ function imageUploads(field) {
   // even if it also offers a picture of that text.
   field.addEventListener('paste', (e) => {
     const dt = e.clipboardData;
-    if (!dt || !dt.files.length || dt.getData('text/plain')) return;
+    if (aside() || !dt || !dt.files.length || dt.getData('text/plain')) return;
     e.preventDefault();
     handle(dt.files);
   });
@@ -155,12 +158,12 @@ function imageUploads(field) {
   // navigating away to the file. Dragged text is left alone.
   const hasFiles = (e) => e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files');
   document.addEventListener('dragover', (e) => {
-    if (!hasFiles(e)) return;
+    if (aside() || !hasFiles(e)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
   });
   document.addEventListener('drop', (e) => {
-    if (!hasFiles(e)) return;
+    if (aside() || !hasFiles(e)) return;
     e.preventDefault();
     handle(e.dataTransfer.files);
   });

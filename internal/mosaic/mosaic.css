@@ -1,7 +1,10 @@
 /* ntx's layout for mosaics, the same in every theme. A theme can change these
    three from its own style sheet:
 
-   --mosaic-row     how high a row is at least, where several photos fit
+   --mosaic-row     how high a row is at least, where several photos fit; a
+                    percentage is one of the mosaic's width. Where the mosaic
+                    is narrow, such as in a text column, rows are lower, so
+                    that two or three photos still fit in one.
    --mosaic-gap     the space between photos
    --mosaic-margin  the space around the mosaic
 
@@ -23,7 +26,7 @@
    and grow in proportion, so all in a row end up equally high. One that has a
    row nearly to itself stops at 1.7 times that height. */
 .ntx-mosaic.ntx-mosaic .ntx-photo {
-  --row: calc(var(--r) * var(--mosaic-row, 330px));
+  --row: calc(var(--r) * var(--mosaic-row, min(330px, 26%)));
   box-sizing: border-box;
   position: relative;
   flex: calc(var(--r) * 100) 1 var(--row);
