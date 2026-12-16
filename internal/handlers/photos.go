@@ -108,7 +108,7 @@ func (h *Handler) readOriginal(ctx context.Context, site *models.Site, name stri
 		return nil, err
 	}
 	defer obj.Content.Close()
-	return io.ReadAll(obj.Content)
+	return readSized(obj.Content, obj.Size)
 }
 
 // storePhoto stores a photo's files, the photo itself as name, and answers

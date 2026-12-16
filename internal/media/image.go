@@ -41,6 +41,10 @@ const (
 // decoder go over its pixels for hours, while everyone else waits.
 var decodeTime = 15 * time.Second
 
+// maxScans is how many times a JPEG may go over its pixels. Real ones do it
+// about ten times at most.
+const maxScans = 200
+
 var (
 	ErrUnsupported   = errors.New("unsupported image type")
 	ErrTooManyPixels = errors.New("image has too many pixels")
@@ -150,7 +154,7 @@ func (s *stoppable) Read(p []byte) (int, error) {
 }
 
 func (f *file) affordable() error {
-	if f.decodeCost() > MaxDecodeBytes {
+	if f.decodeCost() > MaxDecodeBytes || f.Ext == "jpg" && bytes.Count(f.Data, []byte{0xff, 0xda}) > maxScans {
 		return ErrTooCostly
 	}
 	return nil

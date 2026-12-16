@@ -132,10 +132,8 @@ per post.
 
 Site admins see a **pending changes** badge on the post in **posts**, and a
 **review** link to a page showing the current post and the pending changes side
-by side:
-
-For a [mosaic](#mosaics) the page also shows both lists of photos, and says which
-ones were added, removed, moved, cropped or captioned.
+by side. For a [mosaic](#mosaics) it also shows both lists of photos, and says which
+ones were added, removed, moved, cropped or captioned. From there:
 
 - **Publish changes** copies the pending title, body, tags, photos and
   [namespace](#namespaces) onto the post. It doesn't publish or unpublish it: an
@@ -438,7 +436,7 @@ photos in rows that fill the width. Choose **mosaic** at the top of the new post
 A post's type can't change once it's saved. Slug, tags, namespaces, landing pages and
 [pending changes](#pending-changes) work as for an article.
 
-Drop photos anywhere on the page or use **add photos**. They upload one at a time, each
+Drop photos anywhere on the page or use **choose photos**. They upload one at a time, each
 with its own progress. If one fails, the editor says why, and you can try it again or
 remove it. Saving waits until that's settled. For each photo:
 
@@ -451,8 +449,8 @@ remove it. Saving waits until that's settled. For each photo:
   16:9, or the last three upright. The crop shows everywhere, enlarged too. Open **crop**
   again to change or undo it. GIFs and animated images can't be cropped.
 
-Nothing is cropped unless you do it. Rows on a page are equally high, and a phone shows
-one or two photos in each. The page loads small copies. The large one is only loaded
+Nothing is cropped unless you do it. The photos in a row are equally high, and a phone
+shows one or two in each. The page loads small copies. The large one is only loaded
 when a reader opens a photo, or if it's full width. Opened photos can be browsed with the
 arrow keys. Without JavaScript, a photo opens by itself.
 
@@ -531,14 +529,17 @@ reason shows above the body. Saving waits until every upload has finished.
   name. SVG isn't accepted.
 - **Size.** Up to `media_max_upload_mb` (20 MB by default) and 80 megapixels.
   A few kinds of image take far more memory to process than their pixel count
-  suggests, and are refused if processing one would take more than about 200 MB:
-  progressive JPEGs above about 26 megapixels, and 16-bit PNGs above about the same.
-  Saving the photo as a standard ("baseline") JPEG helps. A JPEG or PNG that can't be
-  read in full (a truncated file, say) is refused at any size.
+  suggests, and are refused if processing one would take more than about 200 MB.
+  Those are progressive JPEGs above about 28 megapixels (14 if they keep their full
+  colour resolution), and CMYK JPEGs and 16-bit PNGs above about 26. Saving the photo
+  as a standard ("baseline") RGB JPEG helps. A JPEG or PNG that can't be read in full
+  (a truncated file, say) is refused at any size.
 - **Shrinking.** A JPEG or PNG longer than 2048 px on either side is scaled
   down so its longest side is 2048 px. Panoramas, more than twice as wide as they're
   high, keep 4096 px. GIFs, WebP images and animated PNGs are
   stored exactly as uploaded, at any size.
+- **Large WebP images.** A lossless one above roughly 8 to 25 megapixels, depending on
+  its file size, can't be cropped in a mosaic, and has no small copy there.
 - **Copies for mosaics.** A photo uploaded to a [mosaic](#mosaics) also gets a small copy,
   640 px high. If ntx shrank the photo, it keeps the file you uploaded as well, so that
   a crop is sharp. That file is never served. Count on the size of your own files in
@@ -568,9 +569,11 @@ its upload limit to match (nginx's default is 1 MB; see
 
 ntx works on one image at a time, for all sites together. Others wait their turn, so
 several people uploading or cropping at once takes longer, not more memory. While ntx
-works on one of the largest images it accepts, it uses about **240 MB**, and goes back to
+works on one of the largest images it accepts, it uses about **260 MB**, and goes back to
 about 50 MB afterwards. Add `media_max_upload_mb` for every further upload that may arrive at
-the same moment, since a waiting upload is held in memory. Waiting crops aren't.
+the same moment, since a waiting upload is held in memory. Waiting crops aren't. Nobody can
+fill the line alone: ntx takes two images at a time from each person, and reads the next one
+when one of those is done.
 
 - **512 MB of memory** is enough for ntx itself. Don't share such a server with a
   database that needs the rest, or add some swap.
@@ -581,8 +584,9 @@ the same moment, since a waiting upload is held in memory. Waiting crops aren't.
   file size.
 
 An 80 megapixel photo takes about 8 seconds on a fast machine and can take a few times that on a
-small server; a 12 megapixel one takes a sixth. ntx allows 5 minutes, waiting included. A reverse
-proxy has its own limit, often 60 seconds: see [Reverse proxy](#reverse-proxy-nginx).
+small server; a 12 megapixel one takes a sixth. ntx allows 5 minutes, waiting included. It gives
+up on an image that takes longer to read than 15 seconds plus 0.6 for each megapixel: that's
+a file made to keep a server busy. A reverse proxy has its own limit, often 60 seconds: see [Reverse proxy](#reverse-proxy-nginx).
 
 ### Storing images in a bucket
 

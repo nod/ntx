@@ -425,8 +425,21 @@ func fan() []byte {
 }
 
 // A tiny file can ask for the same pixels again and again.
+func TestManyScans(t *testing.T) {
+	if _, err := Prepare(t.Context(), scans(64, maxScans)); err != nil {
+		t.Errorf("%d scans: %v", maxScans, err)
+	}
+	start := time.Now()
+	if _, err := Prepare(t.Context(), scans(6000, 20_000)); !errors.Is(err, ErrTooCostly) {
+		t.Errorf("20000 scans: %v, want ErrTooCostly", err)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("20000 scans took %v", took)
+	}
+}
+
 func TestDecodingStops(t *testing.T) {
-	in := scans(1000, 8000)
+	in := scans(4000, maxScans)
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	start := time.Now()

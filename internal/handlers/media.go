@@ -175,6 +175,15 @@ func (h *Handler) Media(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// readSized reads all of r, which has about size bytes. Unlike io.ReadAll it
+// doesn't leave several times that behind as garbage: that would add to what
+// the image being processed takes. A size below 0 is unknown.
+func readSized(r io.Reader, size int64) ([]byte, error) {
+	buf := bytes.NewBuffer(make([]byte, 0, max(size, 0)+bytes.MinRead))
+	_, err := buf.ReadFrom(r)
+	return buf.Bytes(), err
+}
+
 // readUpload returns the bytes and file name of the form's "file" part.
 func (h *Handler) readUpload(r *http.Request) ([]byte, string, *uploadError) {
 	mr, err := r.MultipartReader()
@@ -195,7 +204,8 @@ func (h *Handler) readUpload(r *http.Request) ([]byte, string, *uploadError) {
 			break
 		}
 	}
-	data, err := io.ReadAll(io.LimitReader(part, h.d.MaxUploadBytes+1))
+	limit := h.d.MaxUploadBytes + 1
+	data, err := readSized(io.LimitReader(part, limit), min(r.ContentLength, limit))
 	var tooBig *http.MaxBytesError
 	switch {
 	case errors.As(err, &tooBig) || int64(len(data)) > h.d.MaxUploadBytes:

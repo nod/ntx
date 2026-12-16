@@ -272,3 +272,26 @@ func TestOnlyCropsAreCalledCrops(t *testing.T) {
 		t.Errorf("saved %+v", got)
 	}
 }
+
+// An upload takes about its own size, not several times that while it grows:
+// it arrives while another image has the memory.
+func TestUploadIsReadInOnePiece(t *testing.T) {
+	e := newEnv(t)
+	c := e.contributor()
+	contentType, body := uploadBody(make([]byte, 10<<20))
+	r := httptest.NewRequest("POST", e.base(hostA)+"/admin/photos", bytes.NewReader(body))
+	r.Host = hostA
+	r.Header.Set("Content-Type", contentType)
+	r.AddCookie(c)
+	rec := httptest.NewRecorder()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	e.router.ServeHTTP(rec, r)
+	runtime.ReadMemStats(&after)
+	if rec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("%d, want 415", rec.Code)
+	}
+	if took := after.TotalAlloc - before.TotalAlloc; took > 12<<20 {
+		t.Errorf("reading 10 MB took %d MB", took>>20)
+	}
+}

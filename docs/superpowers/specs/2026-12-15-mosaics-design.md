@@ -58,20 +58,26 @@ A photo uploaded to a mosaic is up to three files. All have the same random ID:
 
 `NewName` never makes a stem that starts with `-`, so the last two can't clash with an upload's name.
 
+Half of a crop's ID is random. The other half is a hash of that and its original's ID. So the server can tell that two photos belong together, and nobody can pass one off as a crop of another on the review page. Nobody can work out the original's address from it either.
+
 **Why keep the upload.** A crop of the 2048 px copy would be soft: half of it is 1024 px wide, where the photo itself has 2016. It costs disk space, a few megabytes a photo. `/media/` answers 404 for these, and `ntx generate` leaves them out. Images in articles have no crop, so nothing extra is kept for them.
 
 **The small copy** is as high for every photo, because the rows are. It's a JPEG, or a PNG if it has transparency. It has the photo's colour profile and rotation, and no other metadata: with an embedded thumbnail and maker notes, 40 of those could weigh as much as the pictures. There is none for a photo up to 640 px high, an animation, a GIF, or a WebP that would take too much memory to decode. Those show the photo itself.
 
 ## Limits
 
-- **80 megapixels**, up from 50, if decoding still fits in the 200 MB ntx allows. A normal JPEG of that size takes 120 MB. A progressive one takes five times as much, so those are still refused above 26 megapixels. The exact limit is 81,000,000 pixels, because cameras sold as 80 megapixels make slightly more: 10368 × 7776 is 80.6 million.
+- **80 megapixels**, up from 50, if decoding still fits in the 200 MB ntx allows. A normal JPEG of that size takes 120 MB. A progressive one takes five times as much, so those are still refused above 28 megapixels. The exact limit is 81,000,000 pixels, because cameras sold as 80 megapixels make slightly more: 10368 × 7776 is 80.6 million.
 - **4096 px** instead of 2048 for an image more than twice as wide as it is high, the way it's displayed.
 
 Both also apply to images in articles.
 
-**Memory.** Decoding, shrinking and cropping already happen one at a time for the whole server, and cropping joins that queue. A crop reads its photo from storage only when its turn comes, so waiting costs nothing. After a large image ntx gives the memory back before the next one starts; otherwise Go may keep the last one's while it makes the next. Measured on the real server: two people cropping 80 megapixel photos at once peak at 191 MB, as one does; two uploading at once at 238 MB; the heaviest image the limit accepts (a 24 megapixel 16-bit PNG) at 232 MB. All of it passed with the process capped at 300 MB.
+**Memory.** Decoding, shrinking and cropping already happen one at a time for the whole server, and cropping joins that queue. A crop reads its photo from storage only when its turn comes, so waiting costs nothing. After a large image ntx gives the memory back before the next one starts; otherwise Go may keep the last one's while it makes the next. Measured on the real server: two people cropping 80 megapixel photos at once peak at about 200 MB, where one needs 180; two uploading at once at 203 MB; the heaviest image the limit accepts, of any kind, at 264 MB, with a second one waiting. All of it passed with the process capped at 350 MB.
 
-**Time.** An 80 megapixel photo takes 7 s on a fast machine and a few times that on a small server, and it may wait for others first. So once the upload has arrived, the connection's deadline moves to 5 minutes. A request whose browser has gone leaves the queue.
+**The estimate must be right.** The 200 MB are checked before decoding, from the file's header. Anyone who may upload can write any header, and a few hundred KB can ask for 2 GB. So the estimate reads the file the way Go's decoder does, junk included, and counts what each kind of JPEG, PNG and WebP takes: colour channels, 16-bit samples, coefficients, interlacing, transparency, Huffman tables. A test compares it with real allocations.
+
+**Time.** An 80 megapixel photo takes 8 s on a fast machine and a few times that on a small server, and it may wait for others first. So once the upload has arrived, the connection's deadline moves to 5 minutes. A request whose browser has gone leaves the queue, and stops if it was being decoded. A JPEG may go over its pixels 200 times at most, where real ones need about ten, and decoding ends after 15 s plus 0.6 s per megapixel: a tiny file could otherwise keep everyone waiting for hours.
+
+**Fairness.** Each person has at most two uploads or crops under way. The next one isn't even read before one of them is done.
 
 ## Cropping
 
@@ -118,6 +124,7 @@ The review page shows both photo lists with what changed: added, removed, moved,
 Test photos are made in code. Besides the usual handler and store tests, on both databases:
 
 - **Images:** one over 50 megapixels, one wider than 2:1, rotated ones, what a crop's metadata contains, frames on all eight rotations, two crops at once.
+- **Hostile files and requests:** headers that mislead the estimate, EXIF directories that point at each other, endless scans, endless forms, huge photo lists, someone filling the queue.
 - **The browser's list:** photos from another site, made-up sizes, small copies of other photos, broken JSON.
 - **Articles:** the same requests to `main` and this branch, compared.
 - **In a browser:** the editor and the page at desktop and phone size, 40 photos, the page's weight before and after opening them, `ntx generate`.
