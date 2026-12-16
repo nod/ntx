@@ -64,7 +64,8 @@ root signs in before any site exists. From there, create a site under **sites**:
 give it a key, the hostname it answers on, and a theme. Its admin is then at
 `http://<hostname>/admin`. Blog posts are written in Markdown; drop or paste
 images into the editor and they're stored on disk or in an S3-compatible bucket
-(see [Images](docs/usage.md#images)).
+(see [Images](docs/usage.md#images)). For a page of photos, choose the **mosaic** type
+for a new post (see [Mosaics](docs/usage.md#mosaics)).
 
 To try a second hostname locally, use something like `demo.localhost`, which
 most systems resolve to 127.0.0.1.

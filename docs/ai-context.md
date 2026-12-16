@@ -37,6 +37,7 @@ internal/
   models/post.go               # PostStore: site-scoped posts and tags (ForSite), authors
   models/unique.go             # isDuplicate, retryOnDuplicate: unique-value races become form errors
   models/revision.go           # PostStore pending revisions: save, publish (stale check), discard
+  models/photo.go              # a mosaic's photo list: Photo, its JSON, CheckPhotos, Post.Cover
   secretbox/secretbox.go       # AES-256-GCM for provider client secrets
   sso/                         # OIDC client (go-oidc), signed ntx_oauth flow state; ssotest = fake provider
   people/people.go             # sign-in policy (invite → identity → email match → membership), AddMember/AddMembership (also cancel the pending invite)
@@ -45,7 +46,8 @@ internal/
   auth/auth.go                 # Manager (Login/Logout/Middleware), Actor, RootDigest, bcrypt helpers
   auth/limiter.go              # failure-only sign-in limiter, per client IP
   themes/themes.go             # List and Dir: safe theme lookup under themes_path
-  media/                       # uploaded images: Store (FS, S3), key/name rules, Prepare (sniff, cap, shrink, metadata)
+  media/                       # uploaded images: Store (FS, S3), key/name rules, Prepare (sniff, cap, shrink, metadata), PreparePhoto and Crop for mosaics
+  mosaic/                      # a mosaic's public HTML, and its CSS and JS (served as /media/mosaic.*)
   adminui/                     # embedded admin templates + assets (not themed)
   sitereg/registry.go          # in-memory hostname → site map, reloaded after site writes
   sitectx/sitectx.go           # request context: resolved *models.Site, or the platform-host flag
@@ -58,6 +60,8 @@ internal/
   handlers/members.go          # /admin/members, /admin/invites
   handlers/users.go            # /admin/platform/users
   handlers/media.go            # POST /admin/media (upload), GET /media/{name} (serve)
+  handlers/photos.go           # POST /admin/photos (upload), /admin/photos/crop; checks the photo list a form sends
+  handlers/photodiff.go        # what pending changes do to a mosaic's photos, for the review page
   server/server.go             # middleware stack and host resolution around Mount
 themes/{default,blog,nerdtx}/  # shipped themes: templates/ and static/
 docs/                          # documentation
@@ -94,7 +98,7 @@ Every `media_*` key has a `SetDefault`, which is what lets `AutomaticEnv` reach 
 
 ## Data model
 
-Goose migrations, one set per dialect with the same version numbers. `100_initial.sql` creates every table: `users`, `identities`, `sites`, `memberships`, `invites`, `sessions`, `posts`, `post_revisions`, `tags`, `post_tags`, `sections` and `section_pages`. `101_site_path.sql` adds `sites.path`. `102_namespaces.sql` adds `namespaces`, `sites.posts_name`, and `namespace_id` and `is_landing` on posts. Deployed databases have these applied, so never edit one: a schema change is a new file in both folders. `db.Open` returns `ErrLegacySchema` for a database that recorded any goose version below 100: there is no upgrade path. SQLite turns foreign keys on through the DSN (`_pragma=foreign_keys(1)`), and deletes cascade: deleting a site removes its posts, tags, namespaces, sections and sessions.
+Goose migrations, one set per dialect with the same version numbers. `100_initial.sql` creates every table: `users`, `identities`, `sites`, `memberships`, `invites`, `sessions`, `posts`, `post_revisions`, `tags`, `post_tags`, `sections` and `section_pages`. `101_site_path.sql` adds `sites.path`. `102_namespaces.sql` adds `namespaces`, `sites.posts_name`, and `namespace_id` and `is_landing` on posts. `103_mosaics.sql` adds `posts.kind`, `posts.photos` and `post_revisions.photos`. Deployed databases have these applied, so never edit one: a schema change is a new file in both folders. `db.Open` returns `ErrLegacySchema` for a database that recorded any goose version below 100: there is no upgrade path. SQLite turns foreign keys on through the DSN (`_pragma=foreign_keys(1)`), and deletes cascade: deleting a site removes its posts, tags, namespaces, sections and sessions.
 
 - **Sites** (`models.Site`): `Key` is immutable after creation and names the generate output folder. `Hostname` is lowercase, unique, and never equal to `platform_hostname`. `Path` is where on the hostname the site is served: `""` for the root, or `/posts` (see [Serving under a path](#serving-under-a-path)). Changing either deletes the site's sessions. `Theme` is a theme name. Sections and pages are stored in their own tables with `vars` as JSON objects; `SiteStore.SetSections` validates the whole set before writing, so a rejected set changes nothing. The settings page saves through `SiteStore.SaveSettings`, which writes the site's name, description, about slug and sections in one transaction (either refused, neither changes; hostname, path and theme stay as stored, even if they changed while the save was on its way), and rejects any text after the sections JSON list.
 - **Namespaces** (`models.Namespace`, `Site.Namespaces`): see [Namespaces](#namespaces). Where a site's posts can be: a name, a route, and maybe a landing page.
@@ -104,7 +108,7 @@ Goose migrations, one set per dialect with the same version numbers. `100_initia
 - **Invites**: sha256 of the token, 7-day expiry, one unused row per (site, email). `Accept` is one transaction: conditional `used_at` update, find-or-create the user, link the identity, add the membership.
 - **Sessions** (`models.Session`): the cookie holds a random token, and the DB stores its sha256. `SiteID` is the site the session was issued on, or nil for root on the platform host. Root sessions store `RootDigest(root_password_hash)`. `last_seen_at` is written at most once a minute. `serve` sweeps every 10 minutes (`app.sweepEvery` in `main.go`): `SessionStore.DeleteExpired` removes expired rows, and `Limiter.Sweep` forgets IPs with no failures left in the window.
 - **Posts** (`models.PostStore`): every query is scoped by `ForSite(siteID)`, with the site condition written as SQL; GORM drops zero-valued struct fields from a struct-based Where. `FirstPublishedAt` is set on the first publish and never cleared. `Listed(ns, tag)` is what a namespace lists, `AllTags(ns)` the tags of those posts: both feed public pages, so only published posts count. `Stats` counts every tag. `UpdateContent` saves content without touching the published state (the editor's Save uses it); `Update` also writes `published`. The three post writes share `writePost`, which holds the post's row lock; when `p.ContentUpdatedAt` is set (the handler fills it from the editor's `base`), a post whose content changed since returns `ErrEditConflict`, and the editor comes back (409) with the person's text and the current version as its base. `UpdateDraft` and `DeleteDraft` are for people who may only touch never-published drafts: the "never published" check is part of the write, so a post an admin publishes at the same moment is left alone (`ErrLiveOnce`).
-- **Pending revisions** (`models.Revision`, `post_revisions`, methods on `PostStore`): at most one per post, only on live-once posts (`ErrNotLiveOnce`). Title, body, tags and namespace, never slug. `BaseUpdatedAt` is the post's `ContentUpdatedAt` (the `content_updated_at` column, moved only when the title, body, tags or namespace actually change, never by publishing, unpublishing or a slug change) when the contributor opened the editor (sent back in the form's hidden `base` field), kept on later saves; `Stale(post)` compares the two. The revision's `UpdatedAt` is its version: `PublishPending` and `DiscardPending` take the version the admin was shown and return `ErrRevisionChanged` if it moved, and `PublishPending` returns `ErrStale` unless its `overwrite` argument is the post's current `ContentUpdatedAt` (the "publish anyway" form sends the version the page showed, so a later edit is never overwritten unseen). Revision timestamps are written truncated to microseconds, so SQLite and Postgres store exactly what Go holds; compare only values read back from the database, with `Equal`. Every revision write first locks the post row (`lockPostInSite`, `SELECT ... FOR UPDATE` on Postgres), so writes to one post's revision run one at a time and a direct edit can't slip between a publish's stale check and its copy; publish and discard delete only the version they checked. Lock order is person, site, post: `lockPostInSite` first takes a key-share lock on the site row (`keyShare`), and `SavePending` on its author's user row before that, so deleting a site or a person waits for an in-flight post write instead of deadlocking with it (a delete locks the parent row, then cascades to the post). A new write under the post lock that adds a row pointing at a user or site must take that parent's key-share lock first, in this order. `revision_race_test.go` holds another request's writes open to test this; only Postgres runs the requests side by side, since SQLite runs them one after another.
+- **Pending revisions** (`models.Revision`, `post_revisions`, methods on `PostStore`): at most one per post, only on live-once posts (`ErrNotLiveOnce`). Title, body, tags, photos and namespace, never slug. `BaseUpdatedAt` is the post's `ContentUpdatedAt` (the `content_updated_at` column, moved only when the title, body, tags, photos or namespace actually change, never by publishing, unpublishing or a slug change) when the contributor opened the editor (sent back in the form's hidden `base` field), kept on later saves; `Stale(post)` compares the two. The revision's `UpdatedAt` is its version: `PublishPending` and `DiscardPending` take the version the admin was shown and return `ErrRevisionChanged` if it moved, and `PublishPending` returns `ErrStale` unless its `overwrite` argument is the post's current `ContentUpdatedAt` (the "publish anyway" form sends the version the page showed, so a later edit is never overwritten unseen). Revision timestamps are written truncated to microseconds, so SQLite and Postgres store exactly what Go holds; compare only values read back from the database, with `Equal`. Every revision write first locks the post row (`lockPostInSite`, `SELECT ... FOR UPDATE` on Postgres), so writes to one post's revision run one at a time and a direct edit can't slip between a publish's stale check and its copy; publish and discard delete only the version they checked. Lock order is person, site, post: `lockPostInSite` first takes a key-share lock on the site row (`keyShare`), and `SavePending` on its author's user row before that, so deleting a site or a person waits for an in-flight post write instead of deadlocking with it (a delete locks the parent row, then cascades to the post). A new write under the post lock that adds a row pointing at a user or site must take that parent's key-share lock first, in this order. `revision_race_test.go` holds another request's writes open to test this; only Postgres runs the requests side by side, since SQLite runs them one after another.
 
 Store methods return `*models.ValidationError` for problems with user input. Handlers show its message on the form; any other error is a 500.
 
@@ -124,13 +128,15 @@ Then `(*handlers.Handler).Mount` routes it (`internal/handlers/routes.go`). This
 |---|---|
 | `GET /`, `/about`, `/blog`, `/blog/{slug}`, `/static/*` | public, from the site's theme |
 | `GET <route>`, `<route>/{slug}` | public: every other [namespace](#namespaces), looked for before this table |
-| `GET /media/{name}` | an uploaded image from the site's folder; 404 for a name not matching `media.NameRe`, 502 (logged) for a storage error |
+| `GET /media/{name}` | an uploaded image from the site's folder; 404 for a name not matching `media.NameRe` and for a kept upload, 502 (logged) for a storage error |
+| `GET /media/mosaic.css`, `/media/mosaic.js` | built in (`internal/mosaic`) |
 | `GET /{section}/{page}` | registered last; static segments win in chi |
 | `/admin/assets/*` | embedded CSS/JS |
 | `GET/POST /admin/login`, `POST /admin/logout` | root sign-in on any site host or the platform host; the provider button on sites that have one |
 | `/auth/start`, `/auth/callback`, `/invite/{token}` | SSO and invites; site hosts only |
 | `/admin/posts...` | `RequireMember`, then per-action `authz` checks |
 | `POST /admin/media` | `RequireMember`; image upload from the editor, JSON in and out |
+| `POST /admin/photos`, `/admin/photos/crop` | `RequireMember`; a photo for a mosaic, or a crop of one, JSON out |
 | `/admin/namespaces...`, `/admin/members...`, `/admin/invites/...`, `/admin/settings` | `RequireSiteAdmin`: needs a site, otherwise 404 (e.g. on the platform host) |
 | `/admin/platform/sites...`, `/admin/platform/users...` | `RequirePlatform`: root and platform admins, on any host they're signed in on |
 
@@ -155,6 +161,17 @@ The design is `docs/superpowers/specs/2026-12-15-serving-path-design.md`. `Site.
 - **Reserved post slugs.** Under a path, posts sit next to ntx's own first segments, so `validate.ReservedPostSlugs` are refused as slugs, in the first namespace, when a post is written (`PostStore.checkPlace`) and when a site update would hide an existing post (`checkAddresses`). `about` is reserved only if the about slug is something else; otherwise `/posts/about` is that post, served by `About` directly. `updateSite` locks the site row `FOR UPDATE` before it looks at posts, and `checkPlace` reads the site under a key-share lock, so neither can miss the other.
 - **Images** are stored in bodies as `/media/<name>` whatever the path. `renderMarkdown(src, basePath)` adds the path to image and link destinations that match `media.NameRe`, and to nothing else.
 - **The request log** redacts `/invite/<token>` and drops the query of `/auth/callback` and `/auth/start` under any path, including ones no site has (an old invite link's token still works at the new URL).
+
+### Mosaics
+
+The design is `docs/superpowers/specs/2026-12-15-mosaics-design.md`. A post's `Kind` is `article` or `mosaic` and never changes after `Create`. A mosaic's `Body` is its intro, and `Photos` is stored as JSON in `posts.photos`.
+
+- **nil and empty differ.** `Photos == nil` on a write or a revision means "not said": the stored list stays. An empty list removes the photos.
+- **The list comes from the browser, so it isn't trusted.** `formPhotos` takes addresses and sizes from what the post (or its pending changes) already has, and looks up anything new in the site's storage. `CheckPhotos` in the store refuses what can't be right. A new field on `Photo` needs a decision in both.
+- **Files.** `<id>-<stem>.jpg` is shown, `<id>--small.jpg` is the small copy and `<id>--upload.jpg` the kept upload. The last is never served and never generated (`media.IsUpload`). `Photo.Original` is for the editor: keep it out of anything public.
+- **Memory.** Everything that decodes an image runs inside `turn`, one at a time, which gives the memory back at the end. Load the file inside the turn, and check `decodeCost` before decoding. Don't add a second way to decode.
+- **Crops** must not carry the picture they were cut from: `scrubTIFF` drops the EXIF thumbnail, maker notes and large values, and XMP and PNG text aren't copied.
+- **Page.** `internal/mosaic` writes the HTML, so themes need nothing. Its CSS has to win over a theme's `.post-body img` and the like, which is why its selectors repeat a class.
 
 ### Namespaces
 

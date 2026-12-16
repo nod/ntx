@@ -64,18 +64,18 @@ A photo uploaded to a mosaic is up to three files. All have the same random ID:
 
 ## Limits
 
-- **80 megapixels**, up from 50, if decoding still fits in the 200 MB ntx allows. A normal JPEG of that size takes 120 MB. A progressive one takes five times as much, so those are still refused above 26 megapixels.
+- **80 megapixels**, up from 50, if decoding still fits in the 200 MB ntx allows. A normal JPEG of that size takes 120 MB. A progressive one takes five times as much, so those are still refused above 26 megapixels. The exact limit is 81,000,000 pixels, because cameras sold as 80 megapixels make slightly more: 10368 × 7776 is 80.6 million.
 - **4096 px** instead of 2048 for an image more than twice as wide as it is high, the way it's displayed.
 
 Both also apply to images in articles.
 
-**Memory.** Decoding, shrinking and cropping already happen one at a time for the whole server, and cropping joins that queue. A crop reads its photo from storage only when its turn comes, so waiting costs nothing. After a large image ntx gives the memory back before the next one starts; otherwise Go may keep the last one's while it makes the next. One 80 megapixel image needs about 120 MB to decode, 34 MB for the result and the file itself, and two people cropping at once need no more than one.
+**Memory.** Decoding, shrinking and cropping already happen one at a time for the whole server, and cropping joins that queue. A crop reads its photo from storage only when its turn comes, so waiting costs nothing. After a large image ntx gives the memory back before the next one starts; otherwise Go may keep the last one's while it makes the next. Measured on the real server: two people cropping 80 megapixel photos at once peak at 191 MB, as one does; two uploading at once at 238 MB; the heaviest image the limit accepts (a 24 megapixel 16-bit PNG) at 232 MB. All of it passed with the process capped at 300 MB.
 
 **Time.** An 80 megapixel photo takes 7 s on a fast machine and a few times that on a small server, and it may wait for others first. So once the upload has arrived, the connection's deadline moves to 5 minutes. A request whose browser has gone leaves the queue.
 
 ## Cropping
 
-`POST /admin/photos/crop` takes a photo's address and a frame, as fractions of the photo as displayed, and answers with a new image and its small copy. The frame is turned to match the file's own rotation, and the pixels come from the upload if there is one. The result follows the same size limits. Cropping again always starts from the original.
+`POST /admin/photos/crop` takes a photo's address and a frame, as fractions of the photo as displayed, and answers with a new image, its size and its small copy. The frame is turned to match the file's own rotation, and the pixels come from the upload if there is one. The result follows the same size limits. Cropping again always starts from the original.
 
 **What's cut out must not stay in the file.** Cameras put a small copy of the whole picture into the metadata. A crop keeps the colour profile and the EXIF data, location included, without its thumbnail, maker notes or any value over 1 KB. XMP and PNG text are dropped, since either can contain previews.
 
@@ -95,7 +95,7 @@ ntx writes the mosaic's HTML after the intro, and themes get both as `.Rendered`
   </figure>
 ```
 
-- **Rows.** `--r` is the photo's width over its height. Each photo asks for `r × 330px` and grows in proportion to `r`, so every photo in a row ends up equally high. The browser decides how many fit. A row with too few photos, such as a single last one, stops growing at 1.7 times the row height and is centred. Otherwise one photo could be a whole screen high.
+- **Rows.** `--r` is the photo's width over its height. Each photo asks for `r` times the row height, which is 330 px or 26% of the mosaic's width if that's less, and grows in proportion to `r`, so every photo in a row ends up equally high. The browser decides how many fit. A row with too few photos, such as a single last one, stops growing at 1.7 times the row height and is centred. Otherwise one photo could be a whole screen high.
 - **Phones** (up to 640 px): ntx pairs two neighbours if they're narrow enough together (`r` adds up to 2.2 at most), and gives each its share of the row in `--p`. All others have a row to themselves.
 - **Full width** has a row to itself at any size. Only these offer the browser the large image too (`srcset`), because the small one would be soft.
 - **Enlarging.** A script opens a `<dialog>` with the small copy at once and the large one when it has loaded. Nothing large is loaded before a photo is opened.
@@ -111,7 +111,7 @@ The new post form starts with the type. For a mosaic, the body is the intro, and
 
 The crop dialog has a frame to drag and resize, free or at a fixed shape. It works from the keyboard too.
 
-The review page shows both photo lists with what changed: added, removed, moved, caption, crop, full width.
+The review page shows both photo lists with what changed: added, removed, moved, caption, crop, full width. A photo counts as the same one if it comes from the same upload, whatever its crop. As few photos as possible count as moved: bringing the last one to the front is one move, not a move of all the others.
 
 ## Testing
 
