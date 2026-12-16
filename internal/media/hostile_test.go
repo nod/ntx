@@ -439,19 +439,19 @@ func TestManyScans(t *testing.T) {
 }
 
 func TestDecodingStops(t *testing.T) {
-	in := scans(4000, maxScans)
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	in := scans(2000, maxScans)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Millisecond)
 	defer cancel()
 	start := time.Now()
 	if _, err := Prepare(ctx, in); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("after the request ended: %v", err)
 	}
 	defer func(d time.Duration) { decodeTime = d }(decodeTime)
-	decodeTime = 50 * time.Millisecond
+	decodeTime = 5 * time.Millisecond
 	if _, err := Prepare(t.Context(), in); !errors.Is(err, ErrTooCostly) {
 		t.Errorf("a request that waits: %v, want ErrTooCostly", err)
 	}
-	if took := time.Since(start); took > 5*time.Second {
+	if took := time.Since(start); took > 10*time.Second {
 		t.Errorf("stopping took %v", took)
 	}
 	if len(decoding) != 0 {

@@ -100,9 +100,9 @@ func TestPhotoUpload(t *testing.T) {
 			t.Errorf("%d files, want the photo and its small copy", n)
 		}
 		// Shrunk: the upload is kept for crops.
-		in = testJPEG(t, 2400, 1600)
+		in = testJPEG(t, 2100, 1050)
 		p = readReply(t, e.sendPhoto(hostA, in, c))
-		if p.W != 2048 || p.H != 1365 || p.Small == "" {
+		if p.W != 2048 || p.H != 1024 || p.Small == "" {
 			t.Errorf("reply %+v", p)
 		}
 		if kept := e.readStored("a/" + media.UploadName(strings.TrimPrefix(p.URL, "/media/"))); !bytes.Equal(kept, in) {
@@ -140,15 +140,15 @@ func TestPhotoUploadRefuses(t *testing.T) {
 func TestPhotoCrop(t *testing.T) {
 	atPaths(t, func(t *testing.T, e *env, base string) {
 		c := e.contributor()
-		large, plain := e.addPhoto(2400, 1600, c), e.addPhoto(1200, 900, c)
+		large, plain := e.addPhoto(2100, 1050, c), e.addPhoto(1200, 900, c)
 		before := e.stored("a/")
 		// From the upload, not from the 2048 px copy.
 		rec := e.crop(hostA, large.URL, media.Frame{X: 0.25, Y: 0, W: 0.5, H: 1}, c)
 		p := readReply(t, rec)
-		if rec.Code != 201 || p.W != 1200 || p.H != 1600 || p.Small == "" || p.URL == large.URL || !strings.HasSuffix(p.URL, "-my-trip.jpg") {
+		if rec.Code != 201 || p.W != 1050 || p.H != 1050 || p.Small == "" || p.URL == large.URL || !strings.HasSuffix(p.URL, "-my-trip.jpg") {
 			t.Errorf("crop: %d %+v", rec.Code, p)
 		}
-		if w, h, err := media.Size(bytes.NewReader(e.readStored(key(p.URL)))); w != 1200 || h != 1600 || err != nil {
+		if w, h, err := media.Size(bytes.NewReader(e.readStored(key(p.URL)))); w != 1050 || h != 1050 || err != nil {
 			t.Errorf("stored crop %d×%d, %v", w, h, err)
 		}
 		if media.IsSmallOf(strings.TrimPrefix(p.URL, "/media/"), strings.TrimPrefix(large.URL, "/media/")) || p.URL[:23] == large.URL[:23] {
@@ -167,7 +167,7 @@ func TestPhotoCrop(t *testing.T) {
 func TestPhotoCropRefuses(t *testing.T) {
 	e := newEnv(t)
 	c := e.contributor()
-	p := e.addPhoto(2400, 1600, c)
+	p := e.addPhoto(2100, 1050, c)
 	var g bytes.Buffer
 	if err := gif.Encode(&g, image.NewPaletted(image.Rect(0, 0, 90, 90), color.Palette{color.Black, color.White}), nil); err != nil {
 		t.Fatal(err)
