@@ -149,6 +149,8 @@ func (h *Handler) routes(underPath bool) chi.Router {
 		r.Post("/admin/posts/{id}/pending/discard", h.DiscardChanges)
 		// Not tied to a post: anyone who can open the editor can upload.
 		r.Post("/admin/media", h.MediaUpload)
+		r.Post("/admin/photos", h.PhotoUpload)
+		r.Post("/admin/photos/crop", h.PhotoCrop)
 	})
 
 	r.Group(func(r chi.Router) {

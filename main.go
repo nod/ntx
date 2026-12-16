@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -55,6 +56,10 @@ func rootCmd() *cobra.Command {
 			defer a.close()
 
 			srv := server.New(a.cfg, a.handler, a.registry, a.auth)
+
+			if os.Getenv("GOMEMLIMIT") == "" {
+				debug.SetMemoryLimit(memoryLimit)
+			}
 
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
@@ -216,6 +221,12 @@ type app struct {
 	limiter  *auth.Limiter // the handlers' sign-in limiter
 	close    func()
 }
+
+// memoryLimit is when Go stops letting garbage pile up, unless GOMEMLIMIT
+// says otherwise. It's for processing images: garbage could double what the
+// largest one takes. There's room for that and for everything else ntx
+// usually needs.
+const memoryLimit = media.MaxDecodeBytes + 100<<20
 
 // sweepInterval is how often serve deletes expired sessions and forgets
 // sign-in failures that have left the limiter's window.

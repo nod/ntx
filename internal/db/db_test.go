@@ -172,6 +172,34 @@ func TestUpgradeAddsNamespaces(t *testing.T) {
 	}
 }
 
+// Everything from before mosaics is an article, and pending changes from
+// then record no photos.
+func TestUpgradeAddsMosaics(t *testing.T) {
+	raw, open := databaseAt(t, 102)
+	for _, q := range []string{
+		"INSERT INTO sites (id, key, hostname, name, theme, created_at, updated_at) VALUES (1, 'a', 'a.example.com', 'A', 'default', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+		"INSERT INTO posts (id, site_id, slug, title, body, published, created_at, updated_at, content_updated_at) VALUES (1, 1, 'p', 'P', '.', TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+		"INSERT INTO post_revisions (post_id, title, body, base_updated_at, created_at, updated_at) VALUES (1, 'P', '.', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+	} {
+		if _, err := raw.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := open()
+	for _, q := range []string{
+		"SELECT COUNT(*) FROM posts WHERE kind = 'article' AND photos = ''",
+		"SELECT COUNT(*) FROM post_revisions WHERE photos = ''",
+	} {
+		var n int
+		if err := d.Raw(q).Scan(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		if n != 1 {
+			t.Errorf("%s = %d, want 1", q, n)
+		}
+	}
+}
+
 // Every migration can be undone: nothing in ntx does it, but someone
 // going back a release by hand would.
 func TestMigrationsGoDown(t *testing.T) {

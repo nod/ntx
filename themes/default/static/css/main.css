@@ -168,6 +168,9 @@ footer {
 }
 .post-list a { color: var(--ink); font-weight: 700; text-decoration: none; }
 .post-list a:hover { color: var(--accent); }
+/* The first photo of a mosaic. */
+.cover { flex: 0 0 100%; }
+.cover img { display: block; max-width: 100%; height: auto; max-height: 16rem; object-fit: contain; object-position: left; }
 .date { font-size: .8rem; opacity: .6; margin-left: auto; }
 
 /* Blog post */
@@ -178,6 +181,8 @@ footer {
 .post-body h1, .post-body h2, .post-body h3 { margin: 1.5rem 0 .5rem; }
 .post-body p { margin-bottom: 1rem; }
 .post-body img { max-width: 100%; height: auto; }
+/* A mosaic's photos fill the page instead of the text column. */
+.post-body { --mosaic-margin: 2rem calc(50% - 50vw + 12px); }
 .post-body pre { background: var(--primary); color: #fff; padding: 1rem; overflow-x: auto; margin-bottom: 1rem; }
 .post-body code { font-size: .9em; }
 .post-body pre code { background: none; padding: 0; }

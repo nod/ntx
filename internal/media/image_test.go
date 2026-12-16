@@ -182,7 +182,7 @@ const webp1x1 = "UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=="
 
 func prepare(t *testing.T, in []byte) *Prepared {
 	t.Helper()
-	out, err := Prepare(in)
+	out, err := Prepare(t.Context(), in)
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)
 	}
@@ -219,11 +219,11 @@ func TestPrepareShrinksPortraitPNG(t *testing.T) {
 }
 
 func TestPrepareBoundary(t *testing.T) {
-	in := jpegWith(t, 2048, 1000)
+	in := jpegWith(t, 2048, 1100)
 	if out := prepare(t, in); !bytes.Equal(out.Data, in) {
 		t.Error("a 2048 px image was changed")
 	}
-	if w, _ := dims(t, prepare(t, jpegWith(t, 2049, 1000)).Data); w != 2048 {
+	if w, _ := dims(t, prepare(t, jpegWith(t, 2049, 1100)).Data); w != 2048 {
 		t.Errorf("a 2049 px image came back %d px wide, want 2048", w)
 	}
 }
@@ -248,8 +248,8 @@ func TestPrepareKeepsJPEGMetadata(t *testing.T) {
 func TestPrepareKeepsPNGChunks(t *testing.T) {
 	iccp := pngChunk{"iCCP", append([]byte("icc\x00\x00"), bytes.Repeat([]byte{0x42}, 64)...)}
 	text := pngChunk{"tEXt", []byte("Comment\x00hello")}
-	out := prepare(t, pngWith(t, pattern(3000, 100), iccp, text))
-	if w, _ := dims(t, out.Data); w != 2048 {
+	out := prepare(t, pngWith(t, pattern(5000, 100), iccp, text))
+	if w, _ := dims(t, out.Data); w != 4096 {
 		t.Fatalf("not shrunk: %d px wide", w)
 	}
 	types, raw := pngChunks(out.Data)
@@ -270,9 +270,9 @@ func TestPrepareKeepsPNGChunks(t *testing.T) {
 }
 
 func TestPrepareKeepsTransparency(t *testing.T) {
-	img := image.NewNRGBA(image.Rect(0, 0, 3000, 100))
+	img := image.NewNRGBA(image.Rect(0, 0, 6000, 100))
 	for y := 0; y < 100; y++ {
-		for x := 1500; x < 3000; x++ {
+		for x := 3000; x < 6000; x++ {
 			img.SetNRGBA(x, y, color.NRGBA{R: 0xff, A: 0xff})
 		}
 	}
@@ -284,14 +284,14 @@ func TestPrepareKeepsTransparency(t *testing.T) {
 	if _, _, _, a := dec.At(0, 0).RGBA(); a != 0 {
 		t.Errorf("transparent corner has alpha %#x, want 0", a)
 	}
-	if _, _, _, a := dec.At(2047, 50).RGBA(); a != 0xffff {
+	if _, _, _, a := dec.At(4095, 50).RGBA(); a != 0xffff {
 		t.Errorf("opaque side has alpha %#x, want 0xffff", a)
 	}
 }
 
 func TestPreparePassThrough(t *testing.T) {
-	apng := pngWith(t, pattern(3000, 10), pngChunk{"acTL", []byte{0, 0, 0, 1, 0, 0, 0, 0}})
-	pal := image.NewPaletted(image.Rect(0, 0, 3000, 10), color.Palette{color.Black, color.White})
+	apng := pngWith(t, pattern(5000, 10), pngChunk{"acTL", []byte{0, 0, 0, 1, 0, 0, 0, 0}})
+	pal := image.NewPaletted(image.Rect(0, 0, 5000, 10), color.Palette{color.Black, color.White})
 	var g bytes.Buffer
 	if err := gif.Encode(&g, pal, nil); err != nil {
 		t.Fatal(err)
@@ -316,6 +316,16 @@ func TestPreparePassThrough(t *testing.T) {
 	}
 }
 
+// heavy skips a test of large images under the race detector, which makes
+// them twenty times as slow. They're processed on one goroutine, and CI runs
+// all tests without it too.
+func heavy(t *testing.T) {
+	t.Helper()
+	if raceEnabled {
+		t.Skip("too slow with the race detector")
+	}
+}
+
 func TestPrepareRejectsTypes(t *testing.T) {
 	for _, in := range []string{
 		`<svg xmlns="http://www.w3.org/2000/svg"></svg>`,
@@ -323,22 +333,25 @@ func TestPrepareRejectsTypes(t *testing.T) {
 		"hello",
 		"",
 	} {
-		if _, err := Prepare([]byte(in)); !errors.Is(err, ErrUnsupported) {
+		if _, err := Prepare(t.Context(), []byte(in)); !errors.Is(err, ErrUnsupported) {
 			t.Errorf("Prepare(%q) = %v, want ErrUnsupported", in, err)
 		}
 	}
 }
 
 func TestPrepareRejectsTooManyPixels(t *testing.T) {
-	if _, err := Prepare(pngHeaderOnly(10000, 10000)); !errors.Is(err, ErrTooManyPixels) {
-		t.Errorf("10000×10000: %v, want ErrTooManyPixels", err)
+	if _, err := Prepare(t.Context(), pngHeaderOnly(10000, 8101)); !errors.Is(err, ErrTooManyPixels) {
+		t.Errorf("10000×8101: %v, want ErrTooManyPixels", err)
 	}
-	if _, err := Prepare(pngHeaderOnly(7000, 7000)); errors.Is(err, ErrTooManyPixels) {
-		t.Errorf("7000×7000 is under the cap but got %v", err)
+	// What cameras call 80 megapixels.
+	for _, size := range [][2]uint32{{10368, 7776}, {10328, 7760}, {10000, 8000}} {
+		if _, err := Prepare(t.Context(), pngHeaderOnly(size[0], size[1])); errors.Is(err, ErrTooManyPixels) {
+			t.Errorf("%d×%d: %v", size[0], size[1], err)
+		}
 	}
 }
 
-// Under 50 megapixels can still be too much to decode: a 16-bit PNG takes 8
+// Under 80 megapixels can still be too much to decode: a 16-bit PNG takes 8
 // bytes a pixel, and a progressive JPEG also keeps every DCT coefficient as
 // an int32. Those are refused before decoding; ordinary photos are not.
 func TestPrepareRefusesCostlyDecode(t *testing.T) {
@@ -348,8 +361,10 @@ func TestPrepareRefusesCostlyDecode(t *testing.T) {
 	}{
 		{"16-bit PNG, 49 MP", pngHeader(7000, 7000, 16)},
 		{"progressive 4:4:4 JPEG, 49 MP", jpegHeader(0xc2, 7000, 7000, 0x11, 0x11, 0x11)},
+		{"progressive 4:2:0 JPEG, 54 MP", jpegHeader(0xc2, 13500, 4000, 0x22, 0x11, 0x11)},
+		{"4:4:4 JPEG, 81 MP", jpegHeader(0xc0, 16200, 5000, 0x11, 0x11, 0x11)},
 	} {
-		if _, err := Prepare(c.in); !errors.Is(err, ErrTooCostly) {
+		if _, err := Prepare(t.Context(), c.in); !errors.Is(err, ErrTooCostly) {
 			t.Errorf("%s: %v, want ErrTooCostly", c.name, err)
 		}
 	}
@@ -358,6 +373,8 @@ func TestPrepareRefusesCostlyDecode(t *testing.T) {
 		in   []byte
 	}{
 		{"baseline 4:2:0 JPEG, 49 MP", jpegHeader(0xc0, 7000, 7000, 0x22, 0x11, 0x11)},
+		{"baseline 4:2:0 JPEG, 81 MP", jpegHeader(0xc0, 16200, 5000, 0x22, 0x11, 0x11)},
+		{"baseline 4:2:2 JPEG, 81 MP", jpegHeader(0xc0, 16200, 5000, 0x21, 0x11, 0x11)},
 		{"progressive 4:2:0 JPEG, 24 MP", jpegHeader(0xc2, 6000, 4000, 0x22, 0x11, 0x11)},
 		{"8-bit PNG, 49 MP", pngHeader(7000, 7000, 8)},
 	} {
@@ -366,7 +383,7 @@ func TestPrepareRefusesCostlyDecode(t *testing.T) {
 		if _, _, err := image.DecodeConfig(bytes.NewReader(c.in)); err != nil {
 			t.Fatalf("%s: fixture unreadable: %v", c.name, err)
 		}
-		if _, err := Prepare(c.in); errors.Is(err, ErrTooCostly) {
+		if _, err := Prepare(t.Context(), c.in); errors.Is(err, ErrTooCostly) {
 			t.Errorf("%s refused as too costly", c.name)
 		}
 	}
@@ -398,7 +415,7 @@ func TestPrepareRejectsCorrupt(t *testing.T) {
 		{"truncated 1000 px JPEG", jpegWith(t, 1000, 1000)[:2000]},
 		{"truncated 500 px PNG", smallPNG[:len(smallPNG)/2]},
 	} {
-		if _, err := Prepare(c.in); !errors.Is(err, ErrUnreadable) {
+		if _, err := Prepare(t.Context(), c.in); !errors.Is(err, ErrUnreadable) {
 			t.Errorf("%s: %v, want ErrUnreadable", c.name, err)
 		}
 	}

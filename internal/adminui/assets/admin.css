@@ -42,3 +42,71 @@ h2 { margin-top: 2rem; }
 .compare pre.body { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 .actions form { display: inline; }
 @media (max-width: 640px) { .compare { grid-template-columns: 1fr; } }
+
+/* The post editor's types, and its parts for one of them. */
+.types { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: 0; padding: 0; border: 0; }
+.types legend { padding: 0; margin: .6rem 0 .4rem; font-weight: 500; }
+.types label { margin: 0; border: 1px solid var(--line); border-radius: 6px; padding: .45rem .9rem; font-weight: 400; cursor: pointer; }
+.types input { width: auto; margin: 0 .4rem 0 0; vertical-align: middle; }
+.types label:has(:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.types label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.types .hint { flex-basis: 100%; }
+form:has(.types [value=article]:checked) .for-mosaic, form:has(.types [value=mosaic]:checked) .for-article { display: none; }
+form:has(.types [value=mosaic]:checked) #body { height: 8rem; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* A mosaic's photos. */
+.photo-field { display: flex; flex-direction: column; gap: .4rem; }
+.photo-field [hidden], .photo-field .label:empty { display: none; }
+.photo-field .label { margin: .6rem 0 0; font-weight: 500; }
+.photo-field .error { margin: 0; }
+.photo-field [data-status] { min-height: 1.5em; }
+.drop { border: 2px dashed var(--line); border-radius: 8px; padding: 1.4rem; text-align: center; color: var(--muted); }
+.drop button { margin-left: .5rem; }
+.photos { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr)); gap: .75rem; }
+.photos > li { position: relative; display: grid; align-content: start; gap: .4rem; min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: .5rem; background: var(--bg); cursor: grab; }
+.photos > .full { grid-column: 1 / -1; }
+.photos > .dragged { opacity: .4; }
+.photos > .before::before, .photos > .after::before { content: ""; position: absolute; background: var(--accent); border-radius: 2px; inset: 0 auto 0 -.5rem; width: .25rem; }
+.photos > .after::before { inset: 0 -.5rem 0 auto; }
+.photos > .full.before::before { inset: -.5rem 0 auto 0; width: auto; height: .25rem; }
+.photos > .full.after::before { inset: auto 0 -.5rem 0; width: auto; height: .25rem; }
+.photos img { width: 100%; height: 8.5rem; object-fit: contain; border-radius: 4px; background: color-mix(in srgb, var(--line) 45%, transparent); }
+.photos .row { gap: .25rem .7rem; }
+.photos .uploading, .photos .failed { cursor: default; }
+.photos .name { overflow-wrap: anywhere; font-size: 13px; }
+.photos progress { width: 100%; }
+.photos .uploading button, .photos .uploading .muted { justify-self: start; font-size: 13px; }
+.photo-field .chk { margin: 0; font-weight: 400; font-size: 13px; }
+.chk input { width: auto; margin: 0; vertical-align: middle; }
+.acts { display: flex; flex-wrap: wrap; gap: .25rem .7rem; }
+.acts button { min-width: 1.5rem; min-height: 1.5rem; }
+@media (pointer: coarse) { .acts button { min-width: 2.25rem; min-height: 2.75rem; } }
+
+.cropper { width: min(64rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); padding: 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); overflow: auto; }
+.cropper::backdrop { background: rgb(0 0 0 / .6); }
+.cropper h2 { margin: 0; font-size: 1.1rem; }
+.cropper .types label { padding: .25rem .6rem; font-size: 13px; }
+.cropper .stage { display: flex; justify-content: center; margin: .75rem 0; padding: .8rem; overflow: hidden; }
+/* As large as fits, in the photo's shape (--r) before it has loaded too. */
+.cropper .canvas { position: relative; width: min(100%, calc(var(--r) * 58dvh)); aspect-ratio: var(--r); background: color-mix(in srgb, var(--line) 45%, transparent); cursor: crosshair; touch-action: none; user-select: none; }
+.cropper img { display: block; width: 100%; height: 100%; pointer-events: none; }
+.cropper .frame { position: absolute; cursor: move; outline: 2px solid #fff; outline-offset: -1px; box-shadow: 0 0 0 1px #000, 0 0 0 200vmax rgb(0 0 0 / .55); }
+.cropper .frame::before { content: ""; position: absolute; inset: 0; border: 1px solid rgb(0 0 0 / .6); pointer-events: none; }
+.cropper .frame:focus-visible { outline-color: #8ab4f8; outline-width: 3px; }
+.cropper .frame i { position: absolute; width: 24px; height: 24px; margin: -12px; }
+.cropper .frame i::after { content: ""; position: absolute; inset: 6px; border: 1px solid #000; border-radius: 2px; background: #fff; }
+.cropper [data-edge^=n] { top: 0; } .cropper [data-edge^=s] { top: 100%; } .cropper [data-edge=e], .cropper [data-edge=w] { top: 50%; }
+.cropper [data-edge$=w] { left: 0; } .cropper [data-edge$=e] { left: 100%; } .cropper [data-edge=n], .cropper [data-edge=s] { left: 50%; }
+.cropper [data-edge=nw], .cropper [data-edge=se] { cursor: nwse-resize; } .cropper [data-edge=ne], .cropper [data-edge=sw] { cursor: nesw-resize; }
+.cropper [data-edge=n], .cropper [data-edge=s] { cursor: ns-resize; } .cropper [data-edge=e], .cropper [data-edge=w] { cursor: ew-resize; }
+.cropper .fixed [data-edge=n], .cropper .fixed [data-edge=s], .cropper .fixed [data-edge=e], .cropper .fixed [data-edge=w] { display: none; }
+.cropper .hint + .hint { margin-top: .3rem; }
+
+/* The photos on the review page. */
+.photo-list { list-style: none; margin: 1rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); gap: .5rem; }
+.photo-list li { min-width: 0; padding: .35rem; border: 1px solid transparent; border-radius: 6px; font-size: 13px; overflow-wrap: anywhere; }
+.photo-list .changed { border-color: var(--danger); }
+.photo-list img { display: block; width: 100%; height: 6rem; object-fit: contain; border-radius: 4px; background: color-mix(in srgb, var(--line) 45%, transparent); }
+.photo-list .badge { display: inline-block; }
+.photo-list p { margin: .2rem 0 0; }

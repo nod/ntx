@@ -132,14 +132,15 @@ per post.
 
 Site admins see a **pending changes** badge on the post in **posts**, and a
 **review** link to a page showing the current post and the pending changes side
-by side:
+by side. For a [mosaic](#mosaics) it also shows both lists of photos, and says which
+ones were added, removed, moved, cropped or captioned. From there:
 
-- **Publish changes** copies the pending title, body, tags and
+- **Publish changes** copies the pending title, body, tags, photos and
   [namespace](#namespaces) onto the post. It doesn't publish or unpublish it: an
   unpublished post gets the new content and stays unpublished.
 - **Discard** throws the pending changes away.
 
-If someone edited the post's title, body or tags, or moved it to another
+If someone edited the post's title, body, tags or photos, or moved it to another
 namespace, after the contributor started editing, the page warns that publishing will overwrite those edits (publishing,
 unpublishing or renaming the slug doesn't count), and the button becomes
 **publish anyway**. If the contributor saves again while you have the page open,
@@ -284,6 +285,7 @@ themes/
         index.html           # /blog  (tag filter, post list)
         post.html            # /blog/<slug>
         landing.html         # optional: a namespace's landing page
+        mosaic.html          # optional: a mosaic, instead of post.html
       namespaces/            # optional: one namespace's own templates
         projects/
           index.html         # the list at /projects
@@ -329,6 +331,7 @@ Page-specific fields are merged in alongside these:
 | list of posts | `.Namespace`, `.Posts`, `.AllTags`, `.ActiveTag`, `.ListPath` |
 | post | `.Namespace`, `.Post`, `.Rendered` |
 | landing page | all of the above; `.Posts` is the namespace's other posts |
+| [mosaic](#mosaics) | those of a post or landing page, and `.Intro`, `.Mosaic`, `.Photos` |
 
 - `.Namespace` is the one being shown, with the same fields as in `.Namespaces`. Its
   `.Path` is the route (`"/projects"`). Its `.Name` is empty for a first namespace
@@ -373,6 +376,42 @@ with `post.html`, and then nothing on it leads to the namespace's other posts: g
 your theme a `landing.html` with the list, or at least a link to `.ListPath`. The
 shipped themes have one to copy.
 
+### Mosaics in a theme
+
+A theme needs nothing for [mosaics](#mosaics): `.Rendered` in `post.html` holds the
+intro and the photos, with everything they need. To change how they look, set these in
+the theme's CSS, on the element around `.Rendered` or any other above it:
+
+| Property | Default | |
+|---|---|---|
+| `--mosaic-row` | `min(330px, 26%)` | how high a row is at least; a percentage is one of the mosaic's width |
+| `--mosaic-gap` | `8px` | between photos |
+| `--mosaic-margin` | `1.5rem 0` | around the mosaic |
+
+By default the photos are as wide as the text. The shipped themes let them fill the
+page, from a centred column:
+
+```css
+.post-body { --mosaic-margin: 2rem calc(50% - 50vw + 12px); }
+```
+
+In a list of posts, `.Cover` is a mosaic's first photo. It's empty for an article and
+for a mosaic without photos:
+
+```html
+{{range .Posts}}
+  {{if .Cover}}<img src="{{$.BasePath}}{{.Cover.Thumb}}" width="{{.Cover.W}}" height="{{.Cover.H}}" alt="">{{end}}
+  <a href="{{$.Namespace.Path}}/{{.Slug}}">{{.Title}}</a>
+{{end}}
+```
+
+For a page of its own, add `blog/mosaic.html`, or `namespaces/<route>/mosaic.html`. It
+gets what `post.html` gets, and the parts of `.Rendered` separately: `.Intro` (the text)
+and `.Mosaic` (the photos as ntx shows them). To write the photos' HTML yourself, use
+`.Photos`. Each has `.URL`, `.Small`, `.Width`, `.Height`, `.Caption` and `.Full`, and
+the addresses include the site's path. A namespace's landing page uses `landing.html`
+if there is one, also when it's a mosaic.
+
 ### Replacing the logo
 
 The shipped themes reference `/static/assets/logo.svg`. Drop your own SVG into
@@ -389,6 +428,39 @@ If someone else changes a post's title, body, tags or namespace while you have i
 instead of silently replacing their work. The editor comes back with your
 version and nothing saved; saving again from that page replaces their changes
 with yours.
+
+### Mosaics
+
+A **mosaic** is a post made of photos: a title, a short intro in Markdown, and the
+photos in rows that fill the width. Choose **mosaic** at the top of the new post form.
+A post's type can't change once it's saved. Slug, tags, namespaces, landing pages and
+[pending changes](#pending-changes) work as for an article.
+
+Drop photos anywhere on the page or use **choose photos**. They upload one at a time, each
+with its own progress. If one fails, the editor says why, and you can try it again or
+remove it. Saving waits until that's settled. For each photo:
+
+- **Order.** Drag it by its picture, or use the arrow buttons, which also work from the
+  keyboard.
+- **Caption.** Readers see it when they point at the photo, always on a touch screen, and
+  under the enlarged photo. Screen readers read it as the photo's description.
+- **Full width** gives the photo a row of its own.
+- **Crop.** Drag a frame over the photo, freely or in a fixed shape: square, 4:3, 3:2,
+  16:9, or the last three upright. The crop shows everywhere, enlarged too. Open **crop**
+  again to change or undo it. GIFs and animated images can't be cropped.
+
+Nothing is cropped unless you do it. The photos in a row are equally high, and a phone
+shows one or two in each. The page loads small copies. The large one is only loaded
+when a reader opens a photo, or if it's full width. Opened photos can be browsed with the
+arrow keys. Without JavaScript, a photo opens by itself.
+
+> **A crop doesn't hide anything.** It's a new image, and the original stays in storage.
+> No page links to it, but anyone who has its address can still open it. If part of a
+> photo must not be seen, cut it out before uploading.
+
+A mosaic can have 500 photos, and a caption 1,000 characters. A post of either type can have 500
+tags, and 5 MB in all. What's accepted and how it's
+stored is described under [Images](#images).
 
 ## Namespaces
 
@@ -456,17 +528,28 @@ reason shows above the body. Saving waits until every upload has finished.
 
 - **Types.** JPEG, PNG, GIF and WebP, checked by their content, not their file
   name. SVG isn't accepted.
-- **Size.** Up to `media_max_upload_mb` (20 MB by default) and 50 megapixels.
+- **Size.** Up to `media_max_upload_mb` (20 MB by default) and 80 megapixels.
   A few kinds of image take far more memory to process than their pixel count
-  suggests (16-bit PNGs, large progressive JPEGs), and are refused if
-  processing one would take more than about 200 MB. A JPEG or PNG that can't be
-  read in full (a truncated file, say) is refused at any size.
+  suggests, and are refused if processing one would take more than about 200 MB.
+  Those are progressive JPEGs above about 28 megapixels (14 if they keep their full
+  colour resolution), and CMYK JPEGs and 16-bit PNGs above about 26. Saving the photo
+  as a standard ("baseline") RGB JPEG helps. A JPEG or PNG that can't be read in full
+  (a truncated file, say) is refused at any size.
 - **Shrinking.** A JPEG or PNG longer than 2048 px on either side is scaled
-  down so its longest side is 2048 px. GIFs, WebP images and animated PNGs are
+  down so its longest side is 2048 px. Panoramas, more than twice as wide as they're
+  high, keep 4096 px. GIFs, WebP images and animated PNGs are
   stored exactly as uploaded, at any size.
+- **Large WebP images.** A lossless one above roughly 8 to 25 megapixels, depending on
+  its file size, can't be cropped in a mosaic, and has no small copy there.
+- **Copies for mosaics.** A photo uploaded to a [mosaic](#mosaics) also gets a small copy,
+  640 px high. If ntx shrank the photo, it keeps the file you uploaded as well, so that
+  a crop is sharp. That file is never served. Count on the size of your own files in
+  storage, a few megabytes a photo.
 - **Metadata is kept.** EXIF (including **GPS location** and orientation), XMP
   and colour profiles stay in the stored image, shrunk or not. Remove location
-  from a photo before uploading it if you don't want it published.
+  from a photo before uploading it if you don't want it published. A crop keeps the
+  location too, but not what could show the part cut away: the camera's embedded preview,
+  its private notes, XMP, and text in a PNG.
 - **Public immediately.** An image is public at its URL as soon as it uploads,
   even if the post it's in is a draft or waiting for review. There is no media
   library: images can't be listed, reused or deleted from the browser, and
@@ -482,6 +565,30 @@ Each site's images are kept in a folder named after its key: `<media_path>/<key>
 on disk, or `<media_s3_prefix><key>/` in a bucket. Behind a reverse proxy, raise
 its upload limit to match (nginx's default is 1 MB; see
 [Reverse proxy](#reverse-proxy-nginx)).
+
+### Memory and time for large photos
+
+ntx works on one image at a time, for all sites together. Others wait their turn, so
+several people uploading or cropping at once takes longer, not more memory. While ntx
+works on one of the largest images it accepts, it uses about **260 MB** (320 MB if the file
+is made to be as heavy as possible), and goes back to about 50 MB afterwards. Add `media_max_upload_mb` for every further upload that may arrive at
+the same moment, since a waiting upload is held in memory. Waiting crops aren't. Nobody can
+fill the line alone: ntx takes two images at a time from each person, and reads the next one
+when one of those is done.
+
+- **512 MB of memory** is enough for ntx itself. Don't share such a server with a
+  database that needs the rest, or add some swap.
+- **If you cap the service** (`MemoryMax=` in systemd, or a container's limit), allow at
+  least 400 MB. With less, the system may kill ntx in the middle of a large photo. ntx tells
+  Go to stay around 300 MB; the environment variable `GOMEMLIMIT` changes that.
+- **With less memory than that,** a lower `media_max_upload_mb` helps against waiting
+  uploads, but not against a single large photo: that depends on its pixels, not its
+  file size.
+
+An 80 megapixel photo takes about 8 seconds on a fast machine and can take a few times that on a
+small server; a 12 megapixel one takes a sixth. ntx allows 5 minutes, waiting included. It gives
+up on an image that takes longer to read than 15 seconds plus 0.6 for each megapixel: that's
+a file made to keep a server busy. A reverse proxy has its own limit, often 60 seconds: see [Reverse proxy](#reverse-proxy-nginx).
 
 ### Storing images in a bucket
 
@@ -577,13 +684,16 @@ subdirectory named after its key:
 | `/<section>/<page>` | `out/<key>/<section>/<page>/index.html` |
 | `static/**` | `out/<key>/static/**` (copied verbatim) |
 | `/media/<name>` | `out/<key>/media/<name>` (every image the site has uploaded) |
+| `/media/mosaic.css`, `/media/mosaic.js` | the same in `out/<key>/media/`, if the site has a published [mosaic](#mosaics) |
 
 So a site with key `mysite` gets its deployable tree at `out/mysite/`, and
 each site is published independently. Only published posts, and only their
 tags, are included. `static/` comes from the site's theme. `media/` holds the
 site's uploaded images, read from whichever storage is configured, so the
 posts' `/media/...` links work when the tree is served at the site's root. If
-an image can't be read, that site's generate fails.
+an image can't be read, that site's generate fails. The large files ntx keeps for
+cropping [mosaics](#mosaics) are left out. Photos that were cropped are included uncropped
+too, like every image no page uses: delete them from the tree if they shouldn't be public.
 
 The tree for a site [under a path](#serving-a-site-under-a-path) is also meant for
 the hostname's root, so everything is in a folder named after the path:
@@ -657,7 +767,9 @@ WantedBy=multi-user.target
 forward the client address and scheme, and list the proxy's address in
 `trusted_proxies` (the default covers a proxy on the same machine). Raise
 `client_max_body_size` on site blocks to at least `media_max_upload_mb` plus a
-little, or image uploads over nginx's 1 MB default fail. Add one `server` block
+little, or image uploads over nginx's 1 MB default fail. Raise `proxy_read_timeout`
+too: nginx gives up after 60 seconds, and [large photos](#memory-and-time-for-large-photos)
+can take longer on a small server. Add one `server` block
 per site, plus one for `platform_hostname`, all proxying to the same ntx port:
 
 ```nginx
@@ -668,6 +780,7 @@ server {
 
     location / {
         proxy_pass http://127.0.0.1:8080;
+        proxy_read_timeout 5m;      # for large photos
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
@@ -701,6 +814,7 @@ server {
     location ~ ^/(posts|projects)(/|$) {
         client_max_body_size 21m;   # media_max_upload_mb + room for the form
         proxy_pass http://127.0.0.1:8080;
+        proxy_read_timeout 5m;      # for large photos
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;

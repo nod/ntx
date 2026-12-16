@@ -28,13 +28,18 @@ import (
 // writes the form's parts.
 func (e *env) postMultipart(host string, build func(*multipart.Writer), c *http.Cookie) *httptest.ResponseRecorder {
 	e.t.Helper()
+	return e.postMultipartTo(host, "/admin/media", build, c)
+}
+
+func (e *env) postMultipartTo(host, path string, build func(*multipart.Writer), c *http.Cookie) *httptest.ResponseRecorder {
+	e.t.Helper()
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	build(mw)
 	if err := mw.Close(); err != nil {
 		e.t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodPost, e.base(host)+"/admin/media", &body)
+	req := httptest.NewRequest(http.MethodPost, e.base(host)+path, &body)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	req.Host = host
 	if c != nil {
@@ -225,7 +230,7 @@ func TestMediaUploadRejects(t *testing.T) {
 	check("too costly to decode", e.upload(hostA, "deep.png", pngClaiming(7000, 7000, 16), c),
 		http.StatusRequestEntityTooLarge, "That image is too large to process. Try a smaller copy of it.")
 	check("too many pixels", e.upload(hostA, "huge.png", pngClaiming(10000, 10000, 8), c),
-		http.StatusRequestEntityTooLarge, "That image is too large (over 50 megapixels).")
+		http.StatusRequestEntityTooLarge, "That image is too large (over 80 megapixels).")
 
 	if keys := e.stored("a/"); len(keys) != 0 {
 		t.Errorf("stored %q", keys)

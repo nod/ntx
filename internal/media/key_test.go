@@ -6,6 +6,33 @@ import (
 	"testing"
 )
 
+func TestCropName(t *testing.T) {
+	original := NewName("Lake at dawn.jpg", "jpg")
+	a, b := CropName(original, "png"), CropName(original, "png")
+	if !IsPhoto(a) || !strings.HasSuffix(a, "-lake-at-dawn.png") || a == b || a[8:16] == b[8:16] {
+		t.Errorf("crops of %s: %s and %s", original, a, b)
+	}
+	other := NewName("Lake at dawn.jpg", "jpg")
+	for _, c := range []struct {
+		name, original string
+		want           bool
+	}{
+		{a, original, true},
+		{b, original, true},
+		{a, other, false},
+		{other, original, false},
+		{original, original, false},
+		{original, a, false},
+		{SmallName(a, "jpg"), original, false},
+		{"", original, false},
+		{a, "", false},
+	} {
+		if got := IsCropOf(c.name, c.original); got != c.want {
+			t.Errorf("IsCropOf(%q, %q) = %v", c.name, c.original, got)
+		}
+	}
+}
+
 func TestNewNameAndAlt(t *testing.T) {
 	names := []struct {
 		filename, ext, suffix string

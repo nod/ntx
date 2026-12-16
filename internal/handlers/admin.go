@@ -162,7 +162,7 @@ func (h *Handler) editor(w http.ResponseWriter, r *http.Request, site *models.Si
 
 func (h *Handler) editorStatus(w http.ResponseWriter, r *http.Request, site *models.Site, status int, post *models.Post, errMsg string) {
 	a := auth.ActorFrom(r)
-	data := map[string]any{"Post": post, "Error": errMsg, "Mode": "direct"}
+	data := map[string]any{"Post": post, "Error": errMsg, "Mode": "direct", "Mosaic": post != nil && post.Mosaic(), "MaxUpload": h.d.MaxUploadBytes}
 	ns := int64(0)
 	if post != nil {
 		ns = post.NamespaceID
@@ -170,6 +170,10 @@ func (h *Handler) editorStatus(w http.ResponseWriter, r *http.Request, site *mod
 	data["Namespaces"] = namespaceChoices(site, ns)
 	if post == nil || post.ID == 0 {
 		data["CanPublish"], data["CanDelete"] = authz.CanPublishOwn(a), false
+		data["New"], data["Photos"] = true, photosJSON(nil)
+		if post != nil {
+			data["Photos"] = photosJSON(post.Photos)
+		}
 		h.adminStatus(w, r, status, "editor", data)
 		return
 	}
@@ -192,12 +196,18 @@ func (h *Handler) editorStatus(w http.ResponseWriter, r *http.Request, site *mod
 		if rev != nil && errMsg == "" {
 			shown := *post
 			shown.Title, shown.Body, shown.Tags = rev.Title, rev.Body, rev.Tags
+			if rev.Photos != nil {
+				shown.Photos = rev.Photos
+			}
 			data["Post"] = &shown
 			data["Namespaces"] = namespaceChoices(site, rev.NamespaceID)
 		}
 	} else {
 		data["CanPublish"], data["CanDelete"] = authz.CanPublishPost(a, post), authz.CanDeletePost(a, post)
 		data["ReviewLink"] = authz.CanReviewChanges(a, post)
+	}
+	if post.Mosaic() {
+		data["Photos"] = photosJSON(data["Post"].(*models.Post).Photos)
 	}
 	h.adminStatus(w, r, status, "editor", data)
 }
@@ -214,6 +224,11 @@ func (h *Handler) NewPost(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) CreatePost(w http.ResponseWriter, r *http.Request) {
 	h.serve(w, r, func(w http.ResponseWriter, r *http.Request, site *models.Site) {
+		done, ok := h.receivePost(w, r)
+		if !ok {
+			return
+		}
+		defer done()
 		a := auth.ActorFrom(r)
 		post := postFromForm(r)
 		post.Published = r.FormValue("action") == "publish"
@@ -222,7 +237,15 @@ func (h *Handler) CreatePost(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		post.AuthorID = &a.User.ID
-		if err := h.posts(site).Create(post); err != nil {
+		post.Kind = r.FormValue("kind")
+		var err error
+		if post.Mosaic() {
+			post.Photos, err = h.formPhotos(w, r, site, nil)
+		}
+		if err == nil {
+			err = h.posts(site).Create(post)
+		}
+		if err != nil {
 			post.ID = 0
 			h.editor(w, r, site, post, err.Error())
 			return
@@ -255,6 +278,11 @@ func (h *Handler) UpdatePost(w http.ResponseWriter, r *http.Request) {
 		}
 		a := auth.ActorFrom(r)
 		ps := h.posts(site)
+		done, ok := h.receivePost(w, r)
+		if !ok {
+			return
+		}
+		defer done()
 		action := r.FormValue("action")
 		if action == "delete" {
 			if !authz.CanDeletePost(a, existing) {
@@ -301,7 +329,9 @@ func (h *Handler) UpdatePost(w http.ResponseWriter, r *http.Request) {
 					updated.NamespaceID = rev.NamespaceID
 				}
 			}
-			h.savePending(w, r, site, existing, updated)
+			if h.readPhotos(w, r, site, existing, updated) {
+				h.savePending(w, r, site, existing, updated)
+			}
 			return
 		}
 
@@ -314,6 +344,9 @@ func (h *Handler) UpdatePost(w http.ResponseWriter, r *http.Request) {
 		// else's newer edit is refused (models.ErrEditConflict). A form
 		// without one isn't checked.
 		updated.ContentUpdatedAt, _ = time.Parse(time.RFC3339Nano, r.FormValue("base"))
+		if !h.readPhotos(w, r, site, existing, updated) {
+			return
+		}
 		var err error
 		switch action {
 		case "publish", "unpublish":
@@ -343,11 +376,51 @@ func (h *Handler) UpdatePost(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			updated.AuthorID, updated.FirstPublishedAt, updated.UpdatedAt, updated.ContentUpdatedAt = existing.AuthorID, existing.FirstPublishedAt, existing.UpdatedAt, existing.ContentUpdatedAt
+			showPhotos(updated, existing)
 			h.editor(w, r, site, updated, err.Error())
 			return
 		}
 		h.redirect(w, r, "/admin/posts")
 	})
+}
+
+// readPhotos puts the form's photo list into updated, the edit of existing.
+// If the list can't be used it shows the editor again and returns false. An
+// article has no list, and neither does the form of an editor from before
+// mosaics: then the photos stay as they are.
+func (h *Handler) readPhotos(w http.ResponseWriter, r *http.Request, site *models.Site, existing, updated *models.Post) bool {
+	updated.Kind = existing.Kind
+	if !existing.Mosaic() {
+		return true
+	}
+	var err error
+	if updated.Photos, err = h.formPhotos(w, r, site, existing); err == nil {
+		return true
+	}
+	if !errors.As(err, new(*models.ValidationError)) {
+		h.serverError(w, err)
+		return false
+	}
+	updated.AuthorID, updated.FirstPublishedAt, updated.UpdatedAt, updated.Published = existing.AuthorID, existing.FirstPublishedAt, existing.UpdatedAt, existing.Published
+	if authz.SavesAsPending(auth.ActorFrom(r), existing) {
+		updated.Slug = existing.Slug
+	}
+	// Still the version they opened: nobody has looked at changes made
+	// since, so the next save has to notice them.
+	if base, err := time.Parse(time.RFC3339Nano, r.FormValue("base")); err == nil {
+		updated.ContentUpdatedAt = base
+	}
+	showPhotos(updated, existing)
+	h.editor(w, r, site, updated, err.Error())
+	return false
+}
+
+// showPhotos gives an edit without a photo list the post's, for showing it
+// in the editor again.
+func showPhotos(edit, existing *models.Post) {
+	if edit.Photos == nil {
+		edit.Photos = existing.Photos
+	}
 }
 
 // editConflict shows the editor again with the person's edit, refused
@@ -365,6 +438,7 @@ func (h *Handler) editConflict(w http.ResponseWriter, r *http.Request, site *mod
 	}
 	edit.AuthorID, edit.FirstPublishedAt, edit.Published = cur.AuthorID, cur.FirstPublishedAt, cur.Published
 	edit.UpdatedAt, edit.ContentUpdatedAt = cur.UpdatedAt, cur.ContentUpdatedAt
+	showPhotos(edit, cur)
 	h.editorStatus(w, r, site, http.StatusConflict, edit,
 		"Someone else changed this post since you opened it. Your version is below, and nothing was saved. Save again to replace their changes with yours, or open the post in another tab to see theirs.")
 }
@@ -383,6 +457,7 @@ func (h *Handler) savePending(w http.ResponseWriter, r *http.Request, site *mode
 	if errors.As(err, &v) {
 		// Still based on what they opened, not on the post as it is now.
 		edit.Slug, edit.AuthorID, edit.FirstPublishedAt, edit.ContentUpdatedAt = existing.Slug, existing.AuthorID, existing.FirstPublishedAt, base
+		showPhotos(edit, existing)
 		h.editor(w, r, site, edit, v.Msg)
 		return
 	}
@@ -419,9 +494,12 @@ func (h *Handler) postFromParam(w http.ResponseWriter, r *http.Request, site *mo
 // checked when the post is saved.
 func postFromForm(r *http.Request) *models.Post {
 	var tags []string
-	for _, t := range strings.Split(r.FormValue("tags"), ",") {
+	for t := range strings.SplitSeq(r.FormValue("tags"), ",") {
 		if t = strings.TrimSpace(t); t != "" {
 			tags = append(tags, t)
+		}
+		if len(tags) > models.MaxTags { // refused, however many more there are
+			break
 		}
 	}
 	post := &models.Post{
