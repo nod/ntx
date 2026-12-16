@@ -391,6 +391,46 @@ func TestDecodeCostIsEnough(t *testing.T) {
 	}
 }
 
+// Every way three components can be sampled, common or not.
+func TestDecodeCostOfAnySampling(t *testing.T) {
+	heavy(t)
+	var all []byte
+	for _, h := range []byte{1, 2, 4} {
+		for _, v := range []byte{1, 2, 4} {
+			all = append(all, h<<4|v)
+		}
+	}
+	decoded := 0
+	for _, a := range all {
+		for _, b := range all {
+			for _, c := range all {
+				hv := []byte{a, b, c}
+				in := flatJPEG(700, 500, 0xc0, []byte("\x01\x02\x03"), hv, -1, false)
+				f, err := inspect(in)
+				if err != nil {
+					continue
+				}
+				cost := f.decodeCost()
+				var img image.Image
+				took := allocated(func() {
+					if img, _, err = image.Decode(bytes.NewReader(in)); err == nil {
+						quick(img)
+					}
+				})
+				if err == nil {
+					decoded++
+				}
+				if took > cost+100<<10 {
+					t.Errorf("% x: estimated %d KB, took %d", hv, cost>>10, took>>10)
+				}
+			}
+		}
+	}
+	if decoded < 100 {
+		t.Errorf("only %d kinds could be decoded", decoded)
+	}
+}
+
 // lateAdobe puts an Adobe segment that says RGB at the end of a JPEG.
 func lateAdobe(in []byte) []byte {
 	eoi := len(in) - 2

@@ -57,8 +57,8 @@ func (f *file) jpegCost(w, h int64) int64 {
 	if sof.progressive {
 		cost += 4 * samples
 	}
-	if n == 3 && hmax == 4*int64(sof.sampling[1]>>4) {
-		cost += units * hmax * vmax / int64(sof.sampling[0]&0x0f/max(1, sof.sampling[1]&0x0f))
+	if n == 3 && usualSampling(sof.sampling) && hmax == 4*int64(sof.sampling[1]>>4) {
+		cost += units * hmax * int64(sof.sampling[1]&0x0f)
 	}
 	if n == 4 || n == 3 && (f.cfg.ColorModel == color.RGBAModel || string(sof.ids) == "RGB" || saysRGB(f.Data)) {
 		cost += 4 * w * h
