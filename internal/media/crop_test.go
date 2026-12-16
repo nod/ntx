@@ -3,6 +3,7 @@ package media
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
@@ -340,5 +341,20 @@ func TestTwoLargeCropsAtOnce(t *testing.T) {
 	close(stop)
 	if grew := int64(<-peak-base.HeapInuse) >> 20; grew > 100 {
 		t.Errorf("two crops at once took %d MB, want at most 100", grew)
+	}
+}
+
+// Some programs leave out the end of every directory but the first, and put
+// its values there.
+func TestCropKeepsTightEXIF(t *testing.T) {
+	be := binary.BigEndian
+	b := []byte("MM\x00\x2a\x00\x00\x00\x08")
+	b = append(b, 0, 1, 0x88, 0x25, 0, 4, 0, 0, 0, 1, 0, 0, 0, 26) // GPS, at 26
+	b = append(b, 0, 0, 0, 0)
+	b = append(b, 0, 2, 0, 1, 0, 2, 0, 0, 0, 2, 'N', 0, 0, 0, 0, 2, 0, 5, 0, 0, 0, 3)
+	b = be.AppendUint32(b, uint32(len(b)+4))
+	b = append(b, latitude...)
+	if got := scrubTIFF(b, 1); !bytes.Equal(got, b) {
+		t.Errorf("% x, want % x", got, b)
 	}
 }

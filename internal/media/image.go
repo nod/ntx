@@ -154,7 +154,7 @@ func (s *stoppable) Read(p []byte) (int, error) {
 }
 
 func (f *file) affordable() error {
-	if f.decodeCost() > MaxDecodeBytes || f.Ext == "jpg" && bytes.Count(f.Data, []byte{0xff, 0xda}) > maxScans {
+	if f.decodeCost() > MaxDecodeBytes || f.Ext == "jpg" && countScans(f.Data) > maxScans {
 		return ErrTooCostly
 	}
 	return nil
@@ -226,18 +226,19 @@ func Prepare(ctx context.Context, data []byte) (*Prepared, error) {
 	if err != nil {
 		return nil, err
 	}
-	large, _, err := f.large(src)
+	large, _, err := f.large(quick(src))
 	return large, err
 }
 
 // large is what's stored of f, whose decoded form is src: f itself, or a
-// shrunk copy with the original's metadata. It also returns the stored
+// shrunk copy with the original's metadata. A WebP stays as it is: Go can't
+// write one. It also returns the stored
 // image's pixels, which are src's unless it was shrunk. The caller has the
 // turn.
 func (f *file) large(src image.Image) (*Prepared, image.Image, error) {
 	w, h := f.displayed(f.w, f.h)
 	lw, lh := limited(w, h)
-	if lw == w && lh == h || (f.Ext == "png" && isAPNG(f.Data)) {
+	if lw == w && lh == h || f.Ext == "webp" || f.Ext == "png" && isAPNG(f.Data) {
 		return &f.Prepared, src, nil
 	}
 	w, h = f.displayed(lw, lh)

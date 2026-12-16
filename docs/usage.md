@@ -458,7 +458,8 @@ arrow keys. Without JavaScript, a photo opens by itself.
 > No page links to it, but anyone who has its address can still open it. If part of a
 > photo must not be seen, cut it out before uploading.
 
-A mosaic can have 500 photos, and a caption 1,000 characters. What's accepted and how it's
+A mosaic can have 500 photos, and a caption 1,000 characters. A post of either type can have 500
+tags, and 5 MB in all. What's accepted and how it's
 stored is described under [Images](#images).
 
 ## Namespaces
@@ -569,8 +570,8 @@ its upload limit to match (nginx's default is 1 MB; see
 
 ntx works on one image at a time, for all sites together. Others wait their turn, so
 several people uploading or cropping at once takes longer, not more memory. While ntx
-works on one of the largest images it accepts, it uses about **260 MB**, and goes back to
-about 50 MB afterwards. Add `media_max_upload_mb` for every further upload that may arrive at
+works on one of the largest images it accepts, it uses about **260 MB** (320 MB if the file
+is made to be as heavy as possible), and goes back to about 50 MB afterwards. Add `media_max_upload_mb` for every further upload that may arrive at
 the same moment, since a waiting upload is held in memory. Waiting crops aren't. Nobody can
 fill the line alone: ntx takes two images at a time from each person, and reads the next one
 when one of those is done.
@@ -578,7 +579,8 @@ when one of those is done.
 - **512 MB of memory** is enough for ntx itself. Don't share such a server with a
   database that needs the rest, or add some swap.
 - **If you cap the service** (`MemoryMax=` in systemd, or a container's limit), allow at
-  least 350 MB. With less, the system kills ntx in the middle of a large photo.
+  least 400 MB. With less, the system may kill ntx in the middle of a large photo. ntx tells
+  Go to stay around 300 MB; the environment variable `GOMEMLIMIT` changes that.
 - **With less memory than that,** a lower `media_max_upload_mb` helps against waiting
   uploads, but not against a single large photo: that depends on its pixels, not its
   file size.

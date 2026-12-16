@@ -191,6 +191,9 @@ func (s *PostStore) PendingInto(ns int64) (int, error) {
 // recorded only when the revision is created. The post itself is not
 // touched.
 func (s *PostStore) SavePending(authorID int64, edit *Post, base time.Time) (*Revision, error) {
+	if err := checkTags(edit.Tags); err != nil {
+		return nil, err
+	}
 	clean := []string{}
 	for _, t := range edit.Tags {
 		if t = strings.TrimSpace(t); t != "" {

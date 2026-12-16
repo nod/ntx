@@ -71,13 +71,13 @@ Half of a crop's ID is random. The other half is a hash of that and its original
 
 Both also apply to images in articles.
 
-**Memory.** Decoding, shrinking and cropping already happen one at a time for the whole server, and cropping joins that queue. A crop reads its photo from storage only when its turn comes, so waiting costs nothing. After a large image ntx gives the memory back before the next one starts; otherwise Go may keep the last one's while it makes the next. Measured on the real server: two people cropping 80 megapixel photos at once peak at about 200 MB, where one needs 180; two uploading at once at 203 MB; the heaviest image the limit accepts, of any kind, at 264 MB, with a second one waiting. All of it passed with the process capped at 350 MB.
+**Memory.** Decoding, shrinking and cropping already happen one at a time for the whole server, and cropping joins that queue. A crop reads its photo from storage only when its turn comes, so waiting costs nothing. After a large image ntx gives the memory back before the next one starts; otherwise Go may keep the last one's while it makes the next. Measured on the real server: two people cropping 80 megapixel photos at once peak at about 200 MB, where one needs 180; two uploading at once at 203 MB; the heaviest ordinary image the limit accepts, of any kind, at 245 MB, with a second one waiting; one made to be as heavy as possible, with a 16 MB colour profile, at 317 MB. Go's memory limit is set to 300 MB, so that garbage doesn't add to this. All of it passed with the process capped at 350 MB.
 
 **The estimate must be right.** The 200 MB are checked before decoding, from the file's header. Anyone who may upload can write any header, and a few hundred KB can ask for 2 GB. So the estimate reads the file the way Go's decoder does, junk included, and counts what each kind of JPEG, PNG and WebP takes: colour channels, 16-bit samples, coefficients, interlacing, transparency, Huffman tables. A test compares it with real allocations.
 
 **Time.** An 80 megapixel photo takes 8 s on a fast machine and a few times that on a small server, and it may wait for others first. So once the upload has arrived, the connection's deadline moves to 5 minutes. A request whose browser has gone leaves the queue, and stops if it was being decoded. A JPEG may go over its pixels 200 times at most, where real ones need about ten, and decoding ends after 15 s plus 0.6 s per megapixel: a tiny file could otherwise keep everyone waiting for hours.
 
-**Fairness.** Each person has at most two uploads or crops under way. The next one isn't even read before one of them is done.
+**Fairness.** Each person has at most two uploads or crops under way, and two saves. The next one isn't even read before one of them is done. A post's form can be 5 MB.
 
 ## Cropping
 

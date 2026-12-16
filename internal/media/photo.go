@@ -80,13 +80,46 @@ func PreparePhoto(ctx context.Context, data []byte) (*Photo, error) {
 }
 
 // quick returns img in a form resample has a fast path for. A lossy WebP
-// with transparency has none, and would take ten times as long.
+// with transparency has none, nor has a JPEG with one colour sample for four
+// pixels in a row, and would take many times as long.
 func quick(img image.Image) image.Image {
-	if _, ok := img.(*image.NYCbCrA); !ok {
-		return img
+	switch m := img.(type) {
+	case *image.NYCbCrA:
+		out := image.NewNRGBA(m.Rect)
+		draw.Draw(out, out.Rect, m, out.Rect.Min, draw.Src)
+		return out
+	case *image.YCbCr:
+		switch m.SubsampleRatio {
+		case image.YCbCrSubsampleRatio411:
+			return widen(m, image.YCbCrSubsampleRatio422)
+		case image.YCbCrSubsampleRatio410:
+			return widen(m, image.YCbCrSubsampleRatio420)
+		}
 	}
-	out := image.NewNRGBA(img.Bounds())
-	draw.Draw(out, out.Rect, img, out.Rect.Min, draw.Src)
+	return img
+}
+
+// widen doubles each of m's colour samples sideways, which makes their ratio
+// to.
+func widen(m *image.YCbCr, to image.YCbCrSubsampleRatio) *image.YCbCr {
+	out := &image.YCbCr{Y: m.Y, YStride: m.YStride, Rect: m.Rect, SubsampleRatio: to}
+	if m.Rect.Empty() {
+		return out
+	}
+	// One row of samples in the old image; every row starts at pixel 0.
+	last := m.COffset(m.Rect.Max.X-1, m.Rect.Max.Y-1)
+	n := (m.Rect.Max.X + 3) / 4
+	rows := last/m.CStride + 1
+	out.CStride = 2 * n
+	out.Cb, out.Cr = make([]uint8, rows*out.CStride), make([]uint8, rows*out.CStride)
+	for y := range rows {
+		for _, c := range [2][2][]uint8{{out.Cb, m.Cb}, {out.Cr, m.Cr}} {
+			to, from := c[0][y*out.CStride:], c[1][y*m.CStride:]
+			for x := range n {
+				to[2*x], to[2*x+1] = from[x], from[x]
+			}
+		}
+	}
 	return out
 }
 
@@ -295,19 +328,24 @@ func brief(r *bufio.Reader) []byte {
 	start, _ := r.Peek(512)
 	switch http.DetectContentType(start) {
 	case "image/jpeg":
-		out, exif := []byte{0xff, 0xd8}, false
+		out, frame, exif := []byte{0xff, 0xd8}, false, false
 		readJPEG(r, func(m byte, seg []byte) bool {
-			frame := m >= 0xc0 && m <= 0xc2
-			if frame || !exif && m == 0xe1 && bytes.HasPrefix(seg[4:], exifHeader) {
-				out = append(out, seg...)
-				exif = exif || !frame
+			switch {
+			case !frame && m >= 0xc0 && m <= 0xc2:
+				frame = true
+			case !exif && m == 0xe1 && bytes.HasPrefix(seg[4:], exifHeader):
+				exif = true
+			default:
+				return true
 			}
+			out = append(out, seg...)
 			return true
 		})
 		return append(out, 0xff, 0xda, 0, 2)
 	case "image/png":
 		out := make([]byte, 8, 1<<10)
 		io.ReadFull(r, out)
+		want := map[string]bool{"IHDR": true, "PLTE": true, "eXIf": true} // the first of each
 		for {
 			head, err := r.Peek(8)
 			if err != nil {
@@ -315,15 +353,16 @@ func brief(r *bufio.Reader) []byte {
 			}
 			n, typ := int64(binary.BigEndian.Uint32(head))+12, string(head[4:])
 			if typ == "IDAT" {
-				return out
+				return append(out, head...) // a palette's reader looks for it
 			}
-			if n <= maxEXIF+12 && (typ == "IHDR" || typ == "PLTE" || typ == "eXIf") {
+			if want[typ] && n <= maxEXIF+12 {
 				chunk := make([]byte, n)
 				_, err = io.ReadFull(r, chunk)
 				out = append(out, chunk...)
 			} else {
 				_, err = io.CopyN(io.Discard, r, n)
 			}
+			want[typ] = false
 			if err != nil {
 				return out
 			}

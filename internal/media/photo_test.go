@@ -11,6 +11,7 @@ import (
 	"image/gif"
 	"image/jpeg"
 	"image/png"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -212,6 +213,55 @@ func TestNoSmallCopy(t *testing.T) {
 
 // A small copy is shown instead of the photo, so it needs its colours and
 // rotation. It leaves out the rest: 40 embedded thumbnails weigh a lot.
+// WebP is stored as it is, at any size: Go can't write it.
+func TestLargeWebPIsKept(t *testing.T) {
+	in := bigTrees(2112, 1)
+	p := photo(t, in)
+	if p.Shrunk || p.Large.Ext != "webp" || !bytes.Equal(p.Large.Data, in) {
+		t.Errorf("shrunk %v, %s, %d bytes; want the upload's %d", p.Shrunk, http.DetectContentType(p.Large.Data), len(p.Large.Data), len(in))
+	}
+	if p.Small == nil {
+		t.Fatal("no small copy")
+	}
+	if w, h := shown(t, p.Small.Data); w != 640 || h != 640 {
+		t.Errorf("small copy %d×%d", w, h)
+	}
+}
+
+// Two ways a JPEG can store its colours would take resample many times as
+// long.
+func TestQuickKeepsColours(t *testing.T) {
+	for _, r := range []image.YCbCrSubsampleRatio{image.YCbCrSubsampleRatio411, image.YCbCrSubsampleRatio410} {
+		for _, size := range [][2]int{{64, 48}, {61, 47}, {1, 1}, {5, 3}} {
+			src := image.NewYCbCr(image.Rect(0, 0, size[0]+8, size[1]+8), r)
+			for i := range src.Y {
+				src.Y[i] = uint8(i * 7)
+			}
+			for i := range src.Cb {
+				src.Cb[i], src.Cr[i] = uint8(i*31), uint8(200-i*17)
+			}
+			src = src.SubImage(image.Rect(0, 0, size[0], size[1])).(*image.YCbCr) // as the decoder does
+			got, ok := quick(src).(*image.YCbCr)
+			if !ok || got.SubsampleRatio == r || got.Rect != src.Rect {
+				t.Fatalf("%v: %T", r, quick(src))
+			}
+			for y := range size[1] {
+				for x := range size[0] {
+					if got.YCbCrAt(x, y) != src.YCbCrAt(x, y) {
+						t.Fatalf("%v, %v: at %d, %d it's %v, want %v", r, size, x, y, got.YCbCrAt(x, y), src.YCbCrAt(x, y))
+					}
+				}
+			}
+			a, b := image.NewRGBA(image.Rect(0, 0, 20, 15)), image.NewRGBA(image.Rect(0, 0, 20, 15))
+			resample(a, src, src.Rect)
+			resample(b, got, got.Rect)
+			if !bytes.Equal(a.Pix, b.Pix) {
+				t.Errorf("%v, %v: it shrinks to something else", r, size)
+			}
+		}
+	}
+}
+
 func TestSmallCopyMetadata(t *testing.T) {
 	icc := rgbProfile(3000)
 	in := jpegWith(t, 1600, 1200, exifJPEG(cameraTIFF(6)), iccSeg(icc))

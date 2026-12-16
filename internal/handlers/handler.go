@@ -187,6 +187,7 @@ type Handler struct {
 	caches map[string]*TemplateCache // by theme name
 
 	images perPerson // who is uploading or cropping
+	saves  perPerson // who is saving a post
 }
 
 func New(d Deps) *Handler {

@@ -477,6 +477,16 @@ func (s *PostStore) Stats() (total, published, drafts, tagCount int, err error) 
 	return
 }
 
+// MaxTags is the most tags a post can have. Each of them costs a query.
+const MaxTags = 500
+
+func checkTags(names []string) error {
+	if len(names) > MaxTags {
+		return invalid("a post can have at most %d tags", MaxTags)
+	}
+	return nil
+}
+
 // resolveTags finds or creates each tag by name (scoped to this site) and
 // returns the dbTag slice.
 //
@@ -485,6 +495,9 @@ func (s *PostStore) Stats() (total, published, drafts, tagCount int, err error) 
 // generated WHERE clause, so an unscoped store would look up tags by name
 // alone and attach another site's tag row to this site's post.
 func (s *PostStore) resolveTags(names []string) ([]dbTag, error) {
+	if err := checkTags(names); err != nil {
+		return nil, err
+	}
 	return s.resolveTagsOn(s.db, names)
 }
 

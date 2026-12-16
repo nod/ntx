@@ -65,17 +65,49 @@ func readJPEG(r *bufio.Reader, fn func(marker byte, seg []byte) bool) {
 	}
 }
 
+// countScans is how many scans a JPEG has. Like the decoder it steps over
+// other segments, whatever they contain, and stops at the end of the image.
+func countScans(data []byte) int {
+	n := 0
+	for i := 2; i+1 < len(data); {
+		next := bytes.IndexByte(data[i:], 0xff)
+		if next < 0 || i+next+1 >= len(data) {
+			break
+		}
+		i += next + 1
+		switch m := data[i]; {
+		case m == 0xff: // fill byte: the marker is still to come
+			continue
+		case m == 0xd9:
+			return n
+		case m == 0xda:
+			n++
+		}
+		if m := data[i]; m != 0 && (m < 0xd0 || m > 0xd7) && i+2 < len(data) {
+			i += int(binary.BigEndian.Uint16(data[i+1:]))
+		}
+		i++
+	}
+	return n
+}
+
 // jpegMetadata returns the original's APP1 segments (EXIF, XMP) and APP2
 // ICC_PROFILE segments from before the first scan, concatenated in order.
 // Other APP2 segments (MPF) point at data after the image and are dropped.
 func jpegMetadata(data []byte) []byte {
 	var out []byte
-	walkJPEG(data, func(m byte, seg []byte) bool {
-		if m == 0xe1 || (m == 0xe2 && bytes.HasPrefix(seg[4:], []byte("ICC_PROFILE\x00"))) {
-			out = append(out, seg...)
-		}
-		return true
-	})
+	kept := func(fn func(seg []byte)) {
+		walkJPEG(data, func(m byte, seg []byte) bool {
+			if m == 0xe1 || m == 0xe2 && bytes.HasPrefix(seg[4:], iccHeader) {
+				fn(seg)
+			}
+			return true
+		})
+	}
+	n := 0 // it can be megabytes, so it isn't left to append
+	kept(func(seg []byte) { n += len(seg) })
+	out = make([]byte, 0, n)
+	kept(func(seg []byte) { out = append(out, seg...) })
 	return out
 }
 
@@ -133,17 +165,20 @@ func pngMetadata(data []byte) []byte {
 	return out
 }
 
-// lateEXIF is the EXIF chunk of a PNG that has it after its pixels, where
-// browsers don't follow it.
+// lateEXIF is the EXIF chunk of a PNG that only has one after its pixels,
+// where browsers don't follow it.
 func lateEXIF(data []byte) []byte {
 	var out []byte
 	pixels := false
 	walkPNG(data, func(typ string, _ int, raw []byte) bool {
 		pixels = pixels || typ == "IDAT"
-		if pixels && typ == "eXIf" {
+		if typ != "eXIf" {
+			return true
+		}
+		if pixels {
 			out = raw
 		}
-		return out == nil
+		return false
 	})
 	return out
 }
@@ -196,7 +231,8 @@ func isAnimatedWebP(data []byte) bool {
 
 var iccHeader = []byte("ICC_PROFILE\x00")
 
-// maxProfile caps an unpacked colour profile; real ones are far smaller.
+// maxProfile is the longest colour profile that's passed on to a small copy
+// or a crop. Real ones are far smaller.
 const maxProfile = 4 << 20
 
 // colourProfile is the ICC profile an image file carries, if it's one for
@@ -207,16 +243,21 @@ func colourProfile(data []byte, ext string) []byte {
 	case "jpg":
 		// In up to 255 numbered parts.
 		var parts [256][]byte
+		n := 0
 		walkJPEG(data, func(m byte, seg []byte) bool {
 			if m == 0xe2 && bytes.HasPrefix(seg[4:], iccHeader) && len(seg) > 4+len(iccHeader)+2 {
 				body := seg[4+len(iccHeader):]
-				parts[body[0]] = bytes.Clone(body[2:])
+				n += len(body) - 2
+				if n <= maxProfile {
+					parts[body[0]] = bytes.Clone(body[2:])
+				}
 			}
-			return true
+			return n <= maxProfile
 		})
-		for _, p := range parts {
-			icc = append(icc, p...)
+		if n > maxProfile {
+			return nil
 		}
+		icc = bytes.Join(parts[:], nil)
 	case "png":
 		walkPNG(data, func(typ string, _ int, raw []byte) bool {
 			if typ != "iCCP" {
@@ -236,10 +277,10 @@ func colourProfile(data []byte, ext string) []byte {
 		})
 	case "webp":
 		walkWebP(data, func(typ string, body []byte) bool {
-			if typ == "ICCP" {
+			if typ == "ICCP" && len(body) <= maxProfile {
 				icc = body
 			}
-			return icc == nil
+			return typ != "ICCP"
 		})
 	}
 	if len(icc) < 20 || string(icc[16:20]) != "RGB " {
@@ -266,7 +307,7 @@ func jpegProfile(icc []byte) []byte {
 	if n > 255 {
 		return nil
 	}
-	var out []byte
+	out := make([]byte, 0, len(icc)+n*(0xffff+2-most))
 	for i := range n {
 		part := icc[i*most : min(len(icc), (i+1)*most)]
 		out = append(out, jpegSegment(0xe2, iccHeader, []byte{byte(i + 1), byte(n)}, part)...)

@@ -57,7 +57,7 @@ func TestHugePhotoList(t *testing.T) {
 	e := newEnv(t)
 	c := e.contributor()
 	for _, item := range []string{"0", "{}", `{"original":{}}`} {
-		list := "[" + strings.Repeat(item+",", 4<<20/(len(item)+1)) + item + "]"
+		list := "[" + strings.Repeat(item+",", 4<<20/len(url.QueryEscape(item+","))) + item + "]"
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
 		rec := e.do("POST", hostA, e.base(hostA)+"/admin/posts", mosaicForm("t", "save", list), c)
@@ -66,7 +66,7 @@ func TestHugePhotoList(t *testing.T) {
 			t.Errorf("%s…: %d", item, rec.Code)
 		}
 		// The form itself is copied a few times on its way.
-		if took := after.TotalAlloc - before.TotalAlloc; took > 100<<20 {
+		if took := after.TotalAlloc - before.TotalAlloc; took > 60<<20 {
 			t.Errorf("%s…: took %d MB", item, took>>20)
 		}
 	}
@@ -91,6 +91,102 @@ func TestPhotoListSyntax(t *testing.T) {
 		if c.n < 0 && err == nil || c.n >= 0 && (err != nil || photos == nil || len(photos) != c.n) {
 			t.Errorf("%.40s: %d photos, %v", c.raw, len(photos), err)
 		}
+	}
+}
+
+// Saving twice at once is all one person gets: every form is held in memory,
+// and one that's refused comes back as a page.
+func TestTwoSavesAtATimeEach(t *testing.T) {
+	e := newEnv(t)
+	s := e.live()
+	c := e.contributor()
+	const form = "application/x-www-form-urlencoded"
+	body := mosaicForm("third", "save", []models.Photo{}).Encode()
+	for range 2 {
+		e.request(s, "/admin/posts", form, 100, c).Write([]byte("title="))
+	}
+	time.Sleep(200 * time.Millisecond)
+	third := e.request(s, "/admin/posts", form, len(body), c)
+	third.Write([]byte(body))
+	time.Sleep(300 * time.Millisecond)
+	if e.bySlug("third") != nil {
+		t.Error("the third didn't wait")
+	}
+	// Uploads don't count, nor does anyone else.
+	if rec := e.sendPhoto(hostA, testJPEG(t, 10, 10), c); rec.Code != http.StatusCreated {
+		t.Errorf("a photo meanwhile: %d", rec.Code)
+	}
+	if rec := e.do("POST", hostA, "/admin/posts", mosaicForm("other", "save", []models.Photo{}), e.siteAdminCookie()); rec.Code != http.StatusSeeOther {
+		t.Errorf("someone else's save: %d", rec.Code)
+	}
+	s.CloseClientConnections()
+}
+
+// Every tag costs a query, and some memory before that.
+func TestTooManyTags(t *testing.T) {
+	e := newEnv(t)
+	admin, c := e.siteAdminCookie(), e.contributor()
+	p := e.publish("p", "P", "x")
+	tags := func(n int) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, "%d,", i)
+		}
+		return b.String()
+	}
+	form := url.Values{"title": {"T"}, "slug": {"many"}, "body": {"b"}, "action": {"save"}, "tags": {tags(models.MaxTags + 1)}}
+	for _, tc := range []struct {
+		path string
+		c    *http.Cookie
+	}{{"/admin/posts", c}, {"/admin/posts/" + itoa(p.ID), admin}} {
+		rec := e.do("POST", hostA, tc.path, form, tc.c)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "at most 500 tags") {
+			t.Errorf("%s: %d", tc.path, rec.Code)
+		}
+	}
+	form.Set("tags", tags(models.MaxTags))
+	if rec := e.do("POST", hostA, "/admin/posts", form, c); rec.Code != http.StatusSeeOther {
+		t.Errorf("as many as allowed: %d", rec.Code)
+	}
+	if n := len(e.bySlug("many").Tags); n != models.MaxTags {
+		t.Errorf("saved %d tags", n)
+	}
+	// Waiting for review, too.
+	if rec := e.do("POST", hostA, "/admin/posts/"+itoa(e.bySlug("many").ID), url.Values{"action": {"publish"}, "title": {"T"}, "slug": {"many"}}, admin); rec.Code != http.StatusSeeOther {
+		t.Fatalf("publish: %d", rec.Code)
+	}
+	form.Set("tags", tags(models.MaxTags+1))
+	if rec := e.do("POST", hostA, "/admin/posts/"+itoa(e.bySlug("many").ID), form, c); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "at most 500 tags") {
+		t.Errorf("a pending change: %d", rec.Code)
+	}
+	form.Set("slug", "more")
+	form.Set("tags", strings.Repeat("a,", 1_000_000))
+	if took := allocated(func() { e.do("POST", hostA, "/admin/posts", form, c) }); took > 60<<20 {
+		t.Errorf("a million tags took %d MB", took>>20)
+	}
+}
+
+func allocated(f func()) int64 {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	f()
+	runtime.ReadMemStats(&after)
+	return int64(after.TotalAlloc - before.TotalAlloc)
+}
+
+func TestTooLongPost(t *testing.T) {
+	e := newEnv(t)
+	c := e.siteAdminCookie()
+	p := e.publish("p", "P", "x")
+	form := url.Values{"title": {"T"}, "slug": {"long"}, "body": {strings.Repeat("a", maxPostForm)}, "action": {"save"}}
+	for _, path := range []string{"/admin/posts", "/admin/posts/" + itoa(p.ID)} {
+		rec := e.do("POST", hostA, path, form, c)
+		if rec.Code != http.StatusRequestEntityTooLarge || !strings.Contains(rec.Body.String(), "nothing was saved") {
+			t.Errorf("%s: %d %.200s", path, rec.Code, rec.Body.String())
+		}
+	}
+	if e.bySlug("long") != nil || e.bySlug("p").Body != "x" {
+		t.Error("saved")
 	}
 }
 

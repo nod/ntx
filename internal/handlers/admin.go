@@ -224,7 +224,11 @@ func (h *Handler) NewPost(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) CreatePost(w http.ResponseWriter, r *http.Request) {
 	h.serve(w, r, func(w http.ResponseWriter, r *http.Request, site *models.Site) {
-		limitForm(w, r, maxPostForm)
+		done, ok := h.receivePost(w, r)
+		if !ok {
+			return
+		}
+		defer done()
 		a := auth.ActorFrom(r)
 		post := postFromForm(r)
 		post.Published = r.FormValue("action") == "publish"
@@ -274,7 +278,11 @@ func (h *Handler) UpdatePost(w http.ResponseWriter, r *http.Request) {
 		}
 		a := auth.ActorFrom(r)
 		ps := h.posts(site)
-		limitForm(w, r, maxPostForm)
+		done, ok := h.receivePost(w, r)
+		if !ok {
+			return
+		}
+		defer done()
 		action := r.FormValue("action")
 		if action == "delete" {
 			if !authz.CanDeletePost(a, existing) {
@@ -486,9 +494,12 @@ func (h *Handler) postFromParam(w http.ResponseWriter, r *http.Request, site *mo
 // checked when the post is saved.
 func postFromForm(r *http.Request) *models.Post {
 	var tags []string
-	for _, t := range strings.Split(r.FormValue("tags"), ",") {
+	for t := range strings.SplitSeq(r.FormValue("tags"), ",") {
 		if t = strings.TrimSpace(t); t != "" {
 			tags = append(tags, t)
+		}
+		if len(tags) > models.MaxTags { // refused, however many more there are
+			break
 		}
 	}
 	post := &models.Post{

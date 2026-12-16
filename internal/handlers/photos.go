@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -193,12 +194,33 @@ func (h *Handler) formPhotos(w http.ResponseWriter, r *http.Request, site *model
 	return checked, nil
 }
 
-// maxPostForm is the most a post's form can have, whatever its encoding. It's
-// Go's own limit for the usual one.
-const maxPostForm = 10 << 20
+// maxPostForm is the most a post's form can have, whatever its encoding: more
+// than a long book, or a full mosaic with the longest captions. While it's
+// saved it takes several times that in memory.
+const maxPostForm = 5 << 20
 
 func limitForm(w http.ResponseWriter, r *http.Request, n int64) {
 	r.Body = http.MaxBytesReader(w, r.Body, n)
+}
+
+// receivePost reads the form of a post to save, once it's the person's turn.
+// If it's ok the caller has to call done.
+func (h *Handler) receivePost(w http.ResponseWriter, r *http.Request) (done func(), ok bool) {
+	done, err := h.saves.take(r.Context(), auth.ActorFrom(r).User.ID)
+	if err != nil {
+		return nil, false // they're gone
+	}
+	extendDeadlines(w, mediaDeadline)
+	limitForm(w, r, maxPostForm)
+	if err = r.ParseForm(); err == nil {
+		err = r.ParseMultipartForm(maxPostForm)
+	}
+	if errors.As(err, new(*http.MaxBytesError)) {
+		done()
+		h.message(w, r, http.StatusRequestEntityTooLarge, "too long", fmt.Sprintf("That post is larger than %d MB, so nothing was saved. Go back in your browser to shorten it.", maxPostForm>>20), "/admin/posts", "back to posts")
+		return nil, false
+	}
+	return done, true // any other fault shows as an empty field
 }
 
 // shownPhotos is how many photos of a list that's too long the editor shows

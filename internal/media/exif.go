@@ -142,16 +142,19 @@ func scrubTIFF(b []byte, orientation int) []byte {
 			}
 			kept = append(kept, e...)
 		}
-		// The entries, then no next directory: the thumbnail's would be
-		// there.
+		// The entries. After the first directory, the next one's place is
+		// cleared: that would be the thumbnail's. The others have none, and
+		// some programs put values there.
 		at := int(off)
 		o.PutUint16(out[at:], uint16(len(kept)/12))
 		clear(out[at+2 : at+2+len(entries)])
 		copy(out[at+2:], kept)
 		end = max(end, at+2+len(kept))
-		if at+2+len(kept)+4 <= len(out) {
-			clear(out[at+2+len(kept) : at+2+len(kept)+4])
-			end = max(end, at+2+len(kept)+4)
+		if next := at + 2 + len(kept); next+4 <= len(out) {
+			if which == 0 {
+				clear(out[next : next+4])
+			}
+			end = max(end, next+4)
 		}
 		return true
 	}

@@ -322,6 +322,9 @@ func TestDecodeCostIsEnough(t *testing.T) {
 		{"JPEG 4:2:2", jpg(0xc0, "\x01\x02\x03", "\x21\x11\x11", -1), 1.1},
 		{"JPEG, odd sampling", jpg(0xc0, "\x01\x02\x03", "\x21\x12\x11", -1), 1.1},
 		{"JPEG, little brightness", jpg(0xc0, "\x01\x02\x03", "\x11\x22\x22", -1), 1.1},
+		{"JPEG 4:1:1", jpg(0xc0, "\x01\x02\x03", "\x41\x11\x11", -1), 1.1},
+		{"JPEG 4:1:0", jpg(0xc0, "\x01\x02\x03", "\x42\x11\x11", -1), 1.1},
+		{"progressive JPEG 4:1:1", jpg(0xc2, "\x01\x02\x03", "\x41\x11\x11", -1), 1.1},
 		{"JPEG, grey", jpg(0xc0, "\x01", "\x11", -1), 1.1},
 		{"JPEG, grey, sampling that doesn't count", jpg(0xc0, "\x01", "\x22", -1), 1.1},
 		{"JPEG, RGB by its names", jpg(0xc0, "RGB", "\x11\x11\x11", -1), 1.1},
@@ -355,6 +358,8 @@ func TestDecodeCostIsEnough(t *testing.T) {
 		{"PNG, interlaced 16-bit grey with a transparent one", flatPNG(s, s, 16, 0, 1, trns(1, 1)), 1.1},
 		{"PNG, one row", flatPNG(s*s, 1, 8, 6, 0), 1.1},
 		{"PNG, one row of 16-bit grey with a transparent one", flatPNG(s*s, 1, 16, 0, 0, trns(1, 1)), 1.1},
+		{"PNG, interlaced, two rows", flatPNG(s*s/2, 2, 8, 6, 1), 1.6},
+		{"PNG, interlaced, three rows of 16-bit grey with a transparent one", flatPNG(s*s/3, 3, 16, 0, 1, trns(1, 1)), 1.6},
 		{"WebP, lossless", bigTrees(s, 1), 4},
 		{"WebP, lossless, with many codes", bigTrees(s, 2600), 1.1},
 	} {
@@ -363,10 +368,16 @@ func TestDecodeCostIsEnough(t *testing.T) {
 			t.Errorf("%s: %v", c.name, err)
 			continue
 		}
+		if w, h, err := Size(bytes.NewReader(c.in)); err != nil || w != f.w || h != f.h {
+			t.Errorf("%s: Size says %d×%d, %v; it's %d×%d", c.name, w, h, err, f.w, f.h)
+		}
 		took := allocated(func() {
-			if _, _, err := image.Decode(bytes.NewReader(c.in)); err != nil {
+			img, _, err := image.Decode(bytes.NewReader(c.in))
+			if err != nil {
 				t.Errorf("%s: %v", c.name, err)
+				return
 			}
+			quick(img)
 		})
 		if c.name == "WebP, lossless, with many codes" {
 			// Making a code leaves two lists of its symbols behind, one code
@@ -429,6 +440,12 @@ func TestManyScans(t *testing.T) {
 	if _, err := Prepare(t.Context(), scans(64, maxScans)); err != nil {
 		t.Errorf("%d scans: %v", maxScans, err)
 	}
+	// What looks like one in other data isn't: a video can follow a photo.
+	in := jpegWith(t, 30, 20, testSeg(0xfe, bytes.Repeat([]byte{0xff, 0xda}, 300)...))
+	in = append(in, bytes.Repeat([]byte{0xff, 0xda, 1}, 300)...)
+	if _, err := Prepare(t.Context(), in); err != nil {
+		t.Errorf("data around a photo: %v", err)
+	}
 	start := time.Now()
 	if _, err := Prepare(t.Context(), scans(6000, 20_000)); !errors.Is(err, ErrTooCostly) {
 		t.Errorf("20000 scans: %v, want ErrTooCostly", err)
@@ -469,14 +486,23 @@ func TestSizeTakesLittleMemory(t *testing.T) {
 		long = append(long, comment...)
 	}
 	long = append(append(long, exif...), small[2:]...)
+	many := func(b []byte) []byte { return bytes.Repeat(b, 300) }
+	manyFrames := append(append(append(bytes.Clone(small[:2]), testSeg(0xc0, 8, 0, 60, 0, 40, 1, 1, 0x11, 0)...), many(testSeg(0xc0, append([]byte{8, 0, 60, 0, 40, 1, 1, 0x11, 0}, make([]byte, 65000)...)...))...), small[2:]...)
 	text := pngChunkBytes("tEXt", make([]byte, 20<<20))
+	fullEXIF := pngChunkBytes("eXIf", append(orientationTIFF(6), make([]byte, 65000)...))
 	for _, c := range []struct {
 		name string
 		in   []byte
 		w, h int
 	}{
 		{"JPEG", long, 40, 60},
+		{"JPEG with many frames", manyFrames, 40, 60},
 		{"PNG", flatPNG(60, 40, 8, 2, 0, text, pngChunkBytes("eXIf", orientationTIFF(6))), 40, 60},
+		{"PNG with EXIF data many times", flatPNG(60, 40, 8, 2, 0, many(fullEXIF)), 40, 60},
+		{"PNG whose first EXIF data is too long", flatPNG(60, 40, 8, 2, 0, pngChunkBytes("eXIf", append(orientationTIFF(6), make([]byte, 1<<20)...)), fullEXIF), 60, 40},
+		{"PNG with EXIF data before and after", lateEXIFPNG(flatPNG(60, 40, 8, 2, 0, fullEXIF), 3), 40, 60},
+		{"PNG with EXIF data after its pixels", lateEXIFPNG(flatPNG(60, 40, 8, 2, 0), 6), 60, 40},
+		{"PNG with a palette many times", flatPNG(60, 40, 8, 3, 0, pngChunkBytes("PLTE", make([]byte, 6)), many(pngChunkBytes("PLTE", make([]byte, 65001)))), 60, 40},
 	} {
 		// Read by hand, as from storage: nothing is in memory already.
 		r := io.MultiReader(bytes.NewReader(c.in))
@@ -489,17 +515,25 @@ func TestSizeTakesLittleMemory(t *testing.T) {
 		if took > 1<<20 {
 			t.Errorf("%s: took %d KB", c.name, took>>10)
 		}
+		// The same as from all of the file, if that can be uploaded.
+		if f, err := inspect(c.in); err != nil {
+			continue
+		} else if w, h := f.displayed(f.w, f.h); w != c.w || h != c.h {
+			t.Errorf("%s: %d×%d when it's uploaded", c.name, w, h)
+		}
 	}
+}
+
+// lateEXIFPNG puts EXIF data at the end of a PNG.
+func lateEXIFPNG(in []byte, orientation int) []byte {
+	end := len(in) - len(pngEnd)
+	return append(append(bytes.Clone(in[:end]), pngChunkBytes("eXIf", orientationTIFF(orientation))...), in[end:]...)
 }
 
 // Browsers don't follow EXIF data that comes after a PNG's pixels.
 func TestEXIFAfterPixels(t *testing.T) {
 	heavy(t)
-	late := func(w, h int) []byte {
-		in := pngWith(t, pattern(w, h))
-		end := len(in) - 12
-		return append(append(bytes.Clone(in[:end]), pngChunkBytes("eXIf", orientationTIFF(6))...), in[end:]...)
-	}
+	late := func(w, h int) []byte { return lateEXIFPNG(pngWith(t, pattern(w, h)), 6) }
 	p := photo(t, late(1200, 700))
 	if w, h := shown(t, p.Large.Data); w != 1200 || h != 700 {
 		t.Errorf("shown as %d×%d", w, h)
@@ -519,4 +553,48 @@ func TestEXIFAfterPixels(t *testing.T) {
 	if !bytes.Contains(p.Large.Data, []byte("eXIf")) {
 		t.Error("shrunk: the EXIF data is gone")
 	}
+}
+
+// A chunk can claim to be longer than the file, and the decoder makes room
+// for it before it finds out.
+func TestWebPLongerThanItsFile(t *testing.T) {
+	le := binary.LittleEndian
+	in := []byte("RIFF\x00\x00\x00\x10WEBPVP8 \x00\x00\x00\x08")
+	// A 16×16 key frame with a first partition of 20 bytes, whose header asks
+	// for 8 more partitions.
+	in = append(in, 0x90, 0x02, 0x00, 0x9d, 0x01, 0x2a, 16, 0, 16, 0)
+	in = append(in, make([]byte, 80)...)
+	le.PutUint32(in[4:], 1<<28)
+	le.PutUint32(in[16:], 1<<27)
+	f, err := inspect(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.affordable(); !errors.Is(err, ErrTooCostly) {
+		t.Errorf("%v, want ErrTooCostly", err)
+	}
+	if p := photo(t, in); p.Small != nil || !bytes.Equal(p.Large.Data, in) {
+		t.Error("it isn't stored as it is")
+	}
+}
+
+// Colour profiles are unpacked and put together. Real ones have a few KB.
+func TestHugeColourProfile(t *testing.T) {
+	icc := rgbProfile(16 << 20)
+	var segs []byte
+	for i := range 255 {
+		segs = append(segs, appSeg(2, append([]byte{'I', 'C', 'C', '_', 'P', 'R', 'O', 'F', 'I', 'L', 'E', 0, byte(i + 1), 255}, icc[i*65000:(i+1)*65000]...))...)
+	}
+	for name, in := range map[string][]byte{"jpg": jpegWith(t, 900, 700, segs), "webp": webpWithICC(icc)} {
+		var got []byte
+		if took := allocated(func() { got = colourProfile(in, name) }); got != nil || took > 6<<20 {
+			t.Errorf("%s: %d bytes of profile, took %d MB", name, len(got), took>>20)
+		}
+	}
+}
+
+func webpWithICC(icc []byte) []byte {
+	b := append([]byte("RIFF\x00\x00\x00\x00WEBPICCP"), 0, 0, 0, 0)
+	binary.LittleEndian.PutUint32(b[16:], uint32(len(icc)))
+	return append(b, icc...)
 }

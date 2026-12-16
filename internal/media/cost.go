@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"image/color"
+	"math"
 	"slices"
 )
 
@@ -31,7 +32,7 @@ func (f *file) decodeCost() int64 {
 // colours can have fewer samples than the brightness. Odd ratios are spread
 // out to one of each per pixel. A progressive JPEG also keeps every
 // coefficient, 4 bytes a sample. CMYK and RGB are then copied to an image of
-// 4 bytes a pixel.
+// 4 bytes a pixel, and two kinds of sampling are changed by quick.
 func (f *file) jpegCost(w, h int64) int64 {
 	sof := jpegFrame(f.Data)
 	n := len(sof.sampling)
@@ -55,6 +56,9 @@ func (f *file) jpegCost(w, h int64) int64 {
 	}
 	if sof.progressive {
 		cost += 4 * samples
+	}
+	if n == 3 && hmax == 4*int64(sof.sampling[1]>>4) {
+		cost += units * hmax * vmax / int64(sof.sampling[0]&0x0f/max(1, sof.sampling[1]&0x0f))
 	}
 	if n == 4 || n == 3 && (f.cfg.ColorModel == color.RGBAModel || string(sof.ids) == "RGB" || saysRGB(f.Data)) {
 		cost += 4 * w * h
@@ -90,8 +94,8 @@ func saysRGB(data []byte) bool {
 }
 
 // pngCost: image/png returns an image of 1 to 8 bytes a pixel, and holds two
-// rows as they're stored. It decodes the passes of an interlaced one on
-// their own before merging them.
+// rows as they're stored. It decodes the seven passes of an interlaced one on
+// their own before merging them, each with rows of its own.
 func pngCost(data []byte, w, h int64) int64 {
 	var depth, kind, interlace byte
 	transparent := false // one of the colours is
@@ -117,10 +121,11 @@ func pngCost(data []byte, w, h int64) int64 {
 		}
 	}
 	cost := w * h * bpp
+	rows := 2 * (1 + (w*channels*int64(depth)+7)/8)
 	if interlace != 0 {
-		cost *= 2
+		cost, rows = cost*2, rows*3
 	}
-	return cost + 2*(1+(w*channels*int64(depth)+7)/8)
+	return cost + rows
 }
 
 // webpCost: a lossy WebP takes less than 2 bytes a pixel, and its data once
@@ -128,7 +133,9 @@ func pngCost(data []byte, w, h int64) int64 {
 // it's stored unpacked, a copy of 4 bytes a pixel is made as well (see
 // quick).
 func webpCost(data []byte, px int64) int64 {
-	cost := int64(-1)
+	// Without image data it won't decode. Or that claims to be longer than
+	// the file, and the decoder would make room for all of it.
+	cost := int64(math.MaxInt64)
 	var alpha int64
 	walkWebP(data, func(typ string, body []byte) bool {
 		size := int64(len(body))
@@ -142,11 +149,8 @@ func webpCost(data []byte, px int64) int64 {
 		case "VP8L":
 			cost = losslessCost(size, px)
 		}
-		return cost < 0
+		return cost == math.MaxInt64
 	})
-	if cost < 0 { // it won't decode
-		return 5*px + losslessCost(int64(len(data)), px)
-	}
 	return cost
 }
 
