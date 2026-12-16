@@ -62,6 +62,39 @@ func NewName(filename, ext string) string {
 	return hex.EncodeToString(b[:]) + "-" + stem + "." + ext
 }
 
+// Besides the image itself, a photo can have two more files under the same
+// ID. Their stems start with '-', which NewName's never do, so no upload can
+// be given such a name.
+const (
+	smallStem  = "-small"
+	uploadStem = "-upload"
+)
+
+const idLen = 16
+
+// SmallName is the name of the small copy of the image called name.
+func SmallName(name, ext string) string { return name[:idLen] + "-" + smallStem + "." + ext }
+
+// UploadName is the name under which the upload that name was shrunk from is
+// kept.
+func UploadName(name string) string { return name[:idLen] + "-" + uploadStem + path.Ext(name) }
+
+// IsUpload reports whether name is a kept upload, which is never served.
+func IsUpload(name string) bool {
+	return NameRe.MatchString(name) && stem(name) == uploadStem
+}
+
+// IsSmallOf reports whether small is the small copy of the image called name.
+func IsSmallOf(small, name string) bool {
+	return NameRe.MatchString(small) && NameRe.MatchString(name) && stem(small) == smallStem && stem(name) != smallStem && small[:idLen] == name[:idLen]
+}
+
+// stem is what a stored name has between its ID and its extension.
+func stem(name string) string { return strings.TrimSuffix(name[idLen+1:], path.Ext(name)) }
+
+// Stem is the part of a stored name that came from the uploaded file's.
+func Stem(name string) string { return stem(name) }
+
 // AltText turns an uploaded file name into markdown-safe alt text: no
 // extension, '_' and '-' as spaces, and nothing that could close the
 // brackets or break the line.

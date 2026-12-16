@@ -26,9 +26,14 @@ const mediaDeadline = 60 * time.Second
 // multipartAllowance is room for the multipart framing around the file.
 const multipartAllowance = 64 << 10
 
-func extendDeadlines(w http.ResponseWriter) {
+// processingDeadline replaces mediaDeadline once an upload has arrived. An
+// 80 megapixel photo can take half a minute on a small server, and images
+// are processed one at a time, so it may have to wait for others first.
+const processingDeadline = 5 * time.Minute
+
+func extendDeadlines(w http.ResponseWriter, d time.Duration) {
 	rc := http.NewResponseController(w)
-	at := time.Now().Add(mediaDeadline)
+	at := time.Now().Add(d)
 	for _, err := range []error{rc.SetReadDeadline(at), rc.SetWriteDeadline(at)} {
 		if err != nil && !errors.Is(err, http.ErrNotSupported) {
 			log.Printf("media: extending deadline: %v", err)
@@ -53,45 +58,65 @@ func (h *Handler) tooBig() *uploadError {
 	return &uploadError{http.StatusRequestEntityTooLarge, fmt.Sprintf("That image is larger than %d MB.", h.d.MaxUploadBytes>>20)}
 }
 
-var errNoFile = &uploadError{http.StatusBadRequest, "No image was sent."}
+func (e *uploadError) write(w http.ResponseWriter) {
+	writeJSON(w, e.status, map[string]string{"error": e.msg})
+}
+
+var (
+	errNoFile    = &uploadError{http.StatusBadRequest, "No image was sent."}
+	errNotStored = &uploadError{http.StatusInternalServerError, "The image couldn't be stored."}
+)
+
+// receiveUpload reads an uploaded image within the upload limit, and leaves
+// time to process it.
+func (h *Handler) receiveUpload(w http.ResponseWriter, r *http.Request) ([]byte, string, *uploadError) {
+	extendDeadlines(w, mediaDeadline)
+	r.Body = http.MaxBytesReader(w, r.Body, h.d.MaxUploadBytes+multipartAllowance)
+	data, filename, uerr := h.readUpload(r)
+	if uerr == nil {
+		extendDeadlines(w, processingDeadline)
+	}
+	return data, filename, uerr
+}
 
 // MediaUpload stores one image from the editor under the site's folder and
 // answers with the markdown pieces to insert.
 func (h *Handler) MediaUpload(w http.ResponseWriter, r *http.Request) {
 	h.serve(w, r, func(w http.ResponseWriter, r *http.Request, site *models.Site) {
-		extendDeadlines(w)
-		r.Body = http.MaxBytesReader(w, r.Body, h.d.MaxUploadBytes+multipartAllowance)
-		data, filename, uerr := h.readUpload(r)
+		data, filename, uerr := h.receiveUpload(w, r)
 		if uerr != nil {
-			writeJSON(w, uerr.status, map[string]string{"error": uerr.msg})
+			uerr.write(w)
 			return
 		}
-		p, err := media.Prepare(data)
+		p, err := media.Prepare(r.Context(), data)
 		if err != nil {
-			uerr := &uploadError{http.StatusInternalServerError, "The image couldn't be stored."}
-			switch {
-			case errors.Is(err, media.ErrUnsupported):
-				uerr = &uploadError{http.StatusUnsupportedMediaType, "Only JPEG, PNG, GIF and WebP images can be uploaded."}
-			case errors.Is(err, media.ErrTooManyPixels):
-				uerr = &uploadError{http.StatusRequestEntityTooLarge, "That image is too large (over 50 megapixels)."}
-			case errors.Is(err, media.ErrTooCostly):
-				uerr = &uploadError{http.StatusRequestEntityTooLarge, "That image is too large to process. Try a smaller copy of it."}
-			case errors.Is(err, media.ErrUnreadable):
-				uerr = &uploadError{http.StatusBadRequest, "That image couldn't be read."}
-			default:
-				log.Printf("media: preparing upload for site %q: %v", site.Key, err)
-			}
-			writeJSON(w, uerr.status, map[string]string{"error": uerr.msg})
+			imageError(site, err).write(w)
 			return
 		}
 		name := media.NewName(filename, p.Ext)
 		if err := h.d.Media.Put(r.Context(), site.Key+"/"+name, bytes.NewReader(p.Data), int64(len(p.Data)), p.ContentType); err != nil {
 			log.Printf("media: storing %s/%s: %v", site.Key, name, err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "The image couldn't be stored."})
+			errNotStored.write(w)
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]string{"url": "/media/" + name, "alt": media.AltText(filename)})
 	})
+}
+
+// imageError is what to tell someone whose image couldn't be prepared.
+func imageError(site *models.Site, err error) *uploadError {
+	switch {
+	case errors.Is(err, media.ErrUnsupported):
+		return &uploadError{http.StatusUnsupportedMediaType, "Only JPEG, PNG, GIF and WebP images can be uploaded."}
+	case errors.Is(err, media.ErrTooManyPixels):
+		return &uploadError{http.StatusRequestEntityTooLarge, "That image is too large (over 80 megapixels)."}
+	case errors.Is(err, media.ErrTooCostly):
+		return &uploadError{http.StatusRequestEntityTooLarge, "That image is too large to process. Try a smaller copy of it."}
+	case errors.Is(err, media.ErrUnreadable):
+		return &uploadError{http.StatusBadRequest, "That image couldn't be read."}
+	}
+	log.Printf("media: preparing an image for site %q: %v", site.Key, err)
+	return errNotStored
 }
 
 // mediaTypes gives each stored extension its Content-Type.
@@ -111,7 +136,7 @@ func (h *Handler) Media(w http.ResponseWriter, r *http.Request) {
 			h.notFound(w)
 			return
 		}
-		extendDeadlines(w)
+		extendDeadlines(w, mediaDeadline)
 		obj, err := h.d.Media.Open(r.Context(), site.Key+"/"+name)
 		if errors.Is(err, media.ErrNotFound) {
 			h.notFound(w)
