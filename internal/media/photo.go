@@ -148,7 +148,12 @@ func encode(img image.Image, ext string, quality int, exif, icc, colour []byte) 
 
 // Frame is the part of a photo to keep: left, top, width and height, as
 // fractions of the photo the way it's displayed.
-type Frame struct{ X, Y, W, H float64 }
+type Frame struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+	W float64 `json:"w"`
+	H float64 `json:"h"`
+}
 
 // slack forgives a browser's rounding at the photo's edge.
 const slack = 1e-6

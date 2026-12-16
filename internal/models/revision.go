@@ -31,7 +31,10 @@ type Revision struct {
 	AuthorID *int64
 	Title    string
 	Body     string
-	Tags     []string
+	// Photos is nil if the changes say nothing about photos: for an
+	// article, and for a mosaic saved without its list.
+	Photos []Photo
+	Tags   []string
 	// NamespaceID is where publishing the changes puts the post.
 	NamespaceID int64
 	// BaseUpdatedAt is the post's ContentUpdatedAt when the contributor
@@ -53,6 +56,7 @@ type dbRevision struct {
 	AuthorID      *int64
 	Title         string
 	Body          string
+	Photos        string // JSON; see encodePhotos
 	Tags          string // JSON array
 	NamespaceID   *int64 // nil: the first namespace
 	BaseUpdatedAt time.Time
@@ -73,9 +77,13 @@ func toRevision(r dbRevision) (*Revision, error) {
 	if err := json.Unmarshal([]byte(r.Tags), &tags); err != nil {
 		return nil, fmt.Errorf("revision %d tags: %w", r.ID, err)
 	}
+	photos, err := decodePhotos(r.Photos)
+	if err != nil {
+		return nil, fmt.Errorf("revision %d: %w", r.ID, err)
+	}
 	return &Revision{
 		ID: int64(r.ID), PostID: r.PostID, AuthorID: r.AuthorID,
-		Title: r.Title, Body: r.Body, Tags: tags, NamespaceID: nsID(r.NamespaceID),
+		Title: r.Title, Body: r.Body, Photos: photos, Tags: tags, NamespaceID: nsID(r.NamespaceID),
 		BaseUpdatedAt: r.BaseUpdatedAt, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 	}, nil
 }
@@ -178,7 +186,7 @@ func (s *PostStore) PendingInto(ns int64) (int, error) {
 }
 
 // SavePending stores authorID's edit to a live-once post (its title, body,
-// tags and namespace) as the post's pending revision, replacing any earlier
+// photos, tags and namespace) as the post's pending revision, replacing any earlier
 // one. base is the post's ContentUpdatedAt when the edit started; it is
 // recorded only when the revision is created. The post itself is not
 // touched.
@@ -217,10 +225,19 @@ func (s *PostStore) SavePending(authorID int64, edit *Post, base time.Time) (*Re
 		if err != nil {
 			return err
 		}
+		photos := ""
+		if existing != nil {
+			photos = existing.Photos
+		}
+		if p.Kind == KindMosaic && edit.Photos != nil {
+			if photos, err = encodePhotos(edit.Photos); err != nil {
+				return err
+			}
+		}
 		now := dbNow()
 		if existing == nil {
 			saved = dbRevision{
-				PostID: edit.ID, AuthorID: &authorID, Title: edit.Title, Body: edit.Body, Tags: string(tagJSON),
+				PostID: edit.ID, AuthorID: &authorID, Title: edit.Title, Body: edit.Body, Photos: photos, Tags: string(tagJSON),
 				NamespaceID: nsRef(edit.NamespaceID), BaseUpdatedAt: base, CreatedAt: now, UpdatedAt: now,
 			}
 			return tx.Create(&saved).Error
@@ -231,9 +248,9 @@ func (s *PostStore) SavePending(authorID int64, edit *Post, base time.Time) (*Re
 		}
 		saved = *existing
 		saved.AuthorID, saved.Title, saved.Body, saved.Tags, saved.UpdatedAt = &authorID, edit.Title, edit.Body, string(tagJSON), now
-		saved.NamespaceID = nsRef(edit.NamespaceID)
+		saved.Photos, saved.NamespaceID = photos, nsRef(edit.NamespaceID)
 		return tx.Model(&dbRevision{}).Where("id = ?", existing.ID).Updates(map[string]any{
-			"author_id": authorID, "title": edit.Title, "body": edit.Body, "tags": string(tagJSON),
+			"author_id": authorID, "title": edit.Title, "body": edit.Body, "photos": photos, "tags": string(tagJSON),
 			"namespace_id": saved.NamespaceID, "updated_at": now,
 		}).Error
 	})
@@ -243,8 +260,8 @@ func (s *PostStore) SavePending(authorID int64, edit *Post, base time.Time) (*Re
 	return toRevision(saved)
 }
 
-// PublishPending copies postID's pending title, body, tags and namespace onto
-// the post and deletes the revision, in one transaction. seen is the
+// PublishPending copies postID's pending title, body, photos, tags and
+// namespace onto the post and deletes the revision, in one transaction. seen is the
 // revision's UpdatedAt as shown to the admin: if it has changed since,
 // nothing happens (ErrRevisionChanged). If the post was edited after the
 // revision was started, nothing happens (ErrStale) unless overwrite is the
@@ -275,7 +292,11 @@ func (s *PostStore) PublishPending(postID int64, seen, overwrite time.Time) erro
 		if err != nil {
 			return err
 		}
-		fields := map[string]any{"title": rev.Title, "body": rev.Body, "content_updated_at": dbNow()}
+		photos, err := p.newPhotos(rev.Photos)
+		if err != nil {
+			return err
+		}
+		fields := map[string]any{"title": rev.Title, "body": rev.Body, "photos": photos, "content_updated_at": dbNow()}
 		if rev.NamespaceID != nsID(p.NamespaceID) {
 			if err := s.checkPlace(tx, rev.NamespaceID, p.Slug); err != nil {
 				return err

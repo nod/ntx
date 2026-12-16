@@ -18,12 +18,18 @@ var slugRe = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 
 // Post is the public type. Tags are []string for template/handler compatibility.
 type Post struct {
-	ID        int64
+	ID int64
+	// Kind is KindArticle or KindMosaic. Set on Create ("" is an article),
+	// never changed by Update.
+	Kind      string
 	Slug      string
 	Title     string
-	Body      string
+	Body      string // of a mosaic: the text above the photos
 	Published bool
 	Tags      []string
+	// Photos is a mosaic's photos in order; nil for an article. Saving a
+	// mosaic with nil leaves its photos as they are.
+	Photos []Photo
 	// NamespaceID is where the post is; 0 is the site's first namespace.
 	NamespaceID int64
 	// Landing: the post is its namespace's landing page. Read-only: set by
@@ -38,8 +44,8 @@ type Post struct {
 	FirstPublishedAt *time.Time
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
-	// ContentUpdatedAt is when the title, body, tags or namespace last
-	// changed: the version pending changes are compared against. Publishing,
+	// ContentUpdatedAt is when the title, body, photos, tags or namespace
+	// last changed: the version pending changes are compared against. Publishing,
 	// unpublishing, a slug change or a save without changes leave it alone.
 	ContentUpdatedAt time.Time
 }
@@ -51,6 +57,8 @@ type dbPost struct {
 	Slug      string  `gorm:"not null;uniqueIndex:idx_posts_site_slug"`
 	Title     string  `gorm:"not null"`
 	Body      string  `gorm:"not null"`
+	Kind      string  `gorm:"not null"`
+	Photos    string  `gorm:"not null"` // JSON; see encodePhotos
 	Published bool    `gorm:"default:false"`
 	Tags      []dbTag `gorm:"many2many:post_tags;joinForeignKey:post_id;joinReferences:tag_id"`
 	// NamespaceID is nil for the first namespace.
@@ -105,11 +113,7 @@ func (s *PostStore) List(publishedOnly bool) ([]Post, error) {
 	if err := q.Find(&records).Error; err != nil {
 		return nil, err
 	}
-	posts := make([]Post, len(records))
-	for i, r := range records {
-		posts[i] = toPost(r)
-	}
-	return posts, nil
+	return toPosts(records)
 }
 
 // LiveOnce reports whether the post has ever been published.
@@ -125,11 +129,7 @@ func (s *PostStore) ListByAuthor(authorID int64) ([]Post, error) {
 	if err != nil {
 		return nil, err
 	}
-	posts := make([]Post, len(records))
-	for i, r := range records {
-		posts[i] = toPost(r)
-	}
-	return posts, nil
+	return toPosts(records)
 }
 
 // inNamespace confines a query on posts to this site's namespace ns.
@@ -151,11 +151,7 @@ func (s *PostStore) Listed(ns int64, tag string) ([]Post, error) {
 	if err := q.Find(&records).Error; err != nil {
 		return nil, err
 	}
-	posts := make([]Post, len(records))
-	for i, r := range records {
-		posts[i] = toPost(r)
-	}
-	return posts, nil
+	return toPosts(records)
 }
 
 // LandingPost is the post namespace ns shows at its route, or nil if it
@@ -170,8 +166,7 @@ func (s *PostStore) LandingPost(ns int64) (*Post, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := toPost(r)
-	return &p, nil
+	return toPost(r)
 }
 
 // LandingPosts is every landing page of the site, by namespace.
@@ -182,8 +177,11 @@ func (s *PostStore) LandingPosts() (map[int64]Post, error) {
 	}
 	m := make(map[int64]Post, len(records))
 	for _, r := range records {
-		p := toPost(r)
-		m[p.NamespaceID] = p
+		p, err := toPost(r)
+		if err != nil {
+			return nil, err
+		}
+		m[p.NamespaceID] = *p
 	}
 	return m, nil
 }
@@ -216,8 +214,7 @@ func (s *PostStore) GetBySlug(slug string) (*Post, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := toPost(r)
-	return &p, nil
+	return toPost(r)
 }
 
 func (s *PostStore) GetByID(id int64) (*Post, error) {
@@ -229,8 +226,7 @@ func (s *PostStore) GetByID(id int64) (*Post, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := toPost(r)
-	return &p, nil
+	return toPost(r)
 }
 
 func (s *PostStore) Create(p *Post) error {
@@ -241,8 +237,22 @@ func (s *PostStore) Create(p *Post) error {
 	if err != nil {
 		return err
 	}
+	kind, photos := p.Kind, ""
+	switch kind {
+	case "":
+		kind = KindArticle
+	case KindArticle:
+	case KindMosaic:
+		if photos, err = encodePhotos(append([]Photo{}, p.Photos...)); err != nil {
+			return err
+		}
+	default:
+		return invalid("there is no type of post called %q", kind)
+	}
 	r := dbPost{
 		SiteID:    s.siteID,
+		Kind:      kind,
+		Photos:    photos,
 		Slug:      p.Slug,
 		Title:     p.Title,
 		Body:      p.Body,
@@ -266,7 +276,7 @@ func (s *PostStore) Create(p *Post) error {
 	if err != nil {
 		return s.slugTaken(err, p.Slug)
 	}
-	p.ID = int64(r.ID)
+	p.ID, p.Kind = int64(r.ID), kind
 	p.FirstPublishedAt = r.FirstPublishedAt
 	p.CreatedAt = r.CreatedAt
 	p.UpdatedAt = r.UpdatedAt
@@ -297,7 +307,7 @@ var ErrLiveOnce = errors.New("post has been published")
 // writePost).
 var ErrEditConflict = errors.New("post was changed since the edit started")
 
-// UpdateContent saves a post's slug, title, body, tags and namespace,
+// UpdateContent saves a post's slug, title, body, photos, tags and namespace,
 // leaving its published state alone: a plain save must never publish or unpublish,
 // whatever the caller read earlier.
 func (s *PostStore) UpdateContent(p *Post) error { return s.updateContent(p, false) }
@@ -318,8 +328,8 @@ func (s *PostStore) updateContent(p *Post, draftOnly bool) error {
 	return s.writePost(p, tags, map[string]any{}, draftOnly)
 }
 
-// writePost saves p's slug, title, body, tags and namespace, plus fields,
-// in one transaction holding the post's row lock. content_updated_at moves
+// writePost saves p's slug, title, body, photos, tags and namespace, plus
+// fields, in one transaction holding the post's row lock. content_updated_at moves
 // only if something besides the slug actually changes. A landing page that
 // is moved or unpublished stops being one. draftOnly refuses a post
 // that has been live (ErrLiveOnce). If p.ContentUpdatedAt is set, it is
@@ -347,14 +357,18 @@ func (s *PostStore) writePost(p *Post, tags []dbTag, fields map[string]any, draf
 		if err := tx.Model(cur).Association("Tags").Find(&curTags); err != nil {
 			return err
 		}
-		fields["slug"], fields["title"], fields["body"] = p.Slug, p.Title, p.Body
+		photos, err := cur.newPhotos(p.Photos)
+		if err != nil {
+			return err
+		}
+		fields["slug"], fields["title"], fields["body"], fields["photos"] = p.Slug, p.Title, p.Body, photos
 		fields["namespace_id"] = nsRef(p.NamespaceID)
 		// Publishing clears it too: an unpublished post still has it if a
 		// release from before namespaces unpublished it.
 		if published, ok := fields["published"].(bool); moved || ok && !(published && cur.Published) {
 			fields["is_landing"] = false
 		}
-		if moved || cur.Title != p.Title || cur.Body != p.Body || !sameTags(curTags, tags) {
+		if moved || cur.Title != p.Title || cur.Body != p.Body || cur.Photos != photos || !sameTags(curTags, tags) {
 			version = dbNow()
 			fields["content_updated_at"] = version
 		}
@@ -368,6 +382,15 @@ func (s *PostStore) writePost(p *Post, tags []dbTag, fields map[string]any, draf
 		p.ContentUpdatedAt = version
 		return nil
 	})
+}
+
+// newPhotos is the photos column after saving these on r: what it was if r is
+// an article, or if photos is nil.
+func (r *dbPost) newPhotos(photos []Photo) (string, error) {
+	if r.Kind != KindMosaic || photos == nil {
+		return r.Photos, nil
+	}
+	return encodePhotos(photos)
 }
 
 // sameTags reports whether a and b hold the same tags, in any order.
@@ -557,9 +580,27 @@ func (s *PostStore) slugTaken(err error, slug string) error {
 	return err
 }
 
-func toPost(r dbPost) Post {
-	p := Post{
+func toPosts(records []dbPost) ([]Post, error) {
+	posts := make([]Post, len(records))
+	for i, r := range records {
+		p, err := toPost(r)
+		if err != nil {
+			return nil, err
+		}
+		posts[i] = *p
+	}
+	return posts, nil
+}
+
+func toPost(r dbPost) (*Post, error) {
+	photos, err := decodePhotos(r.Photos)
+	if err != nil {
+		return nil, fmt.Errorf("post %d: %w", r.ID, err)
+	}
+	p := &Post{
 		ID:        int64(r.ID),
+		Kind:      r.Kind,
+		Photos:    photos,
 		Slug:      r.Slug,
 		Title:     r.Title,
 		Body:      r.Body,
@@ -578,5 +619,5 @@ func toPost(r dbPost) Post {
 	for _, t := range r.Tags {
 		p.Tags = append(p.Tags, t.Name)
 	}
-	return p
+	return p, nil
 }
