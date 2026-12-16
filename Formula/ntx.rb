@@ -2,28 +2,28 @@
 class Ntx < Formula
   desc "Self-hosted personal site server: blog, content sections, admin UI"
   homepage "https://github.com/nod/ntx"
-  version "0.10.0"
+  version "0.11.0"
   license "MIT"
 
   on_macos do
     on_arm do
-      url "https://github.com/nod/ntx/releases/download/v0.10.0/ntx-darwin-arm64"
-      sha256 "87167676ab572551af0f1227728e15a7c41a37dbcb40cd84e3470291a649d1a3"
+      url "https://github.com/nod/ntx/releases/download/v0.11.0/ntx-darwin-arm64"
+      sha256 "e244f5345450daa3df4d05a13120ce1abfaf91129adc8b00cff0c401ef3be24a"
     end
     on_intel do
-      url "https://github.com/nod/ntx/releases/download/v0.10.0/ntx-darwin-amd64"
-      sha256 "96dfe1dc3a539bd1957545fce90524a1002062e9d491cf1f528adf69a3f6f16a"
+      url "https://github.com/nod/ntx/releases/download/v0.11.0/ntx-darwin-amd64"
+      sha256 "55b4dca8f59b52ce7fd4e54a11079e92affdd105ef309cb446d2637792740715"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/nod/ntx/releases/download/v0.10.0/ntx-linux-arm64"
-      sha256 "bb96fd0be032d61866dd0117ae79e7e9bb6b5bf98c81d2216c7d70c3e85dfba7"
+      url "https://github.com/nod/ntx/releases/download/v0.11.0/ntx-linux-arm64"
+      sha256 "63ff37217d5d55eeefb01e2919017122011f4f2897bd9d93d1a34ca8f7653001"
     end
     on_intel do
-      url "https://github.com/nod/ntx/releases/download/v0.10.0/ntx-linux-amd64"
-      sha256 "e93e8d436ab3cc1e445a76ff49c0a65fc0e844029cad834f3e9017154d74659e"
+      url "https://github.com/nod/ntx/releases/download/v0.11.0/ntx-linux-amd64"
+      sha256 "b137360c307a8f5654177f45ae37f637a5a2615aed9f29273e0f486ba4252db7"
     end
   end
 
