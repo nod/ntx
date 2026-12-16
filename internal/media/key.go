@@ -79,6 +79,9 @@ func SmallName(name, ext string) string { return name[:idLen] + "-" + smallStem 
 // kept.
 func UploadName(name string) string { return name[:idLen] + "-" + uploadStem + path.Ext(name) }
 
+// IsPhoto reports whether name is an image's own, not one of those.
+func IsPhoto(name string) bool { return NameRe.MatchString(name) && stem(name)[0] != '-' }
+
 // IsUpload reports whether name is a kept upload, which is never served.
 func IsUpload(name string) bool {
 	return NameRe.MatchString(name) && stem(name) == uploadStem

@@ -75,16 +75,24 @@ func encodePhotos(photos []Photo) (string, error) {
 	if photos == nil {
 		return "", nil
 	}
-	if len(photos) > MaxPhotos {
-		return "", invalid("a mosaic can have at most %d photos; this one has %d", MaxPhotos, len(photos))
-	}
-	for i, p := range photos {
-		if utf8.RuneCountInString(p.Caption) > MaxCaption {
-			return "", invalid("the caption of photo %d is too long: at most %d characters", i+1, MaxCaption)
-		}
+	if err := CheckPhotos(photos); err != nil {
+		return "", err
 	}
 	b, err := json.Marshal(photos)
 	return string(b), err
+}
+
+// CheckPhotos refuses a list with too many photos or too long a caption.
+func CheckPhotos(photos []Photo) error {
+	if len(photos) > MaxPhotos {
+		return invalid("a mosaic can have at most %d photos; this one has %d", MaxPhotos, len(photos))
+	}
+	for i, p := range photos {
+		if utf8.RuneCountInString(p.Caption) > MaxCaption {
+			return invalid("the caption of photo %d is too long: at most %d characters", i+1, MaxCaption)
+		}
+	}
+	return nil
 }
 
 // decodePhotos is encodePhotos undone.

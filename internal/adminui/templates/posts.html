@@ -17,6 +17,9 @@
       <a href="{{$.BasePath}}/admin/posts/{{.ID}}/edit">{{.Title}}</a>
       <span class="muted">{{.Slug}}</span>
       <span class="badge{{if eq .Status "published"}} ok{{end}}">{{.Status}}</span>
+      {{- if .Mosaic}}
+      <span class="badge">mosaic</span>
+      {{- end}}
       {{- if .Landing}}
       <span class="badge">landing page</span>
       {{- end}}

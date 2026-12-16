@@ -1,4 +1,5 @@
 {{define "title"}}{{if and .Post .Post.ID}}edit post{{else}}new post{{end}}{{end}}
+{{define "head"}}{{if or .New .Mosaic}}<script src="{{$.BasePath}}/admin/assets/photos.js" defer></script>{{end}}{{end}}
 {{define "content"}}
 <section>
   <div class="row">
@@ -21,6 +22,14 @@
        with ID 0: it is still a new post. */}}
   <form method="POST" action="{{$.BasePath}}{{if and .Post .Post.ID}}/admin/posts/{{.Post.ID}}{{else}}/admin/posts{{end}}" class="stack">
     {{if .Base}}<input type="hidden" name="base" value="{{.Base}}">{{end}}
+    {{- if .New}}
+    <fieldset class="types">
+      <legend>type</legend>
+      <label><input type="radio" name="kind" value="article"{{if not .Mosaic}} checked{{end}}> article</label>
+      <label><input type="radio" name="kind" value="mosaic"{{if .Mosaic}} checked{{end}}> mosaic</label>
+      <p class="hint">A mosaic is a page of photos with a short text above them. This can't be changed once the post is saved.</p>
+    </fieldset>
+    {{- end}}
     <label for="title">title</label>
     <input type="text" id="title" name="title" value="{{with .Post}}{{.Title}}{{end}}"{{if ne .Mode "pending"}} data-slug-source="slug"{{end}} required>
     <label for="slug">slug</label>
@@ -33,6 +42,21 @@
     {{- end}}
     <label for="tags">tags (comma-separated)</label>
     <input type="text" id="tags" name="tags" value="{{with .Post}}{{join .Tags ", "}}{{end}}">
+    {{- if .New}}
+    <label for="body"><span class="for-article">body</span><span class="for-mosaic">intro</span> (markdown)</label>
+    <div class="row for-article">
+      <p class="hint">Drop or paste images here. They're public as soon as they upload.</p>
+      <button type="button" data-upload-pick="body">add image</button>
+    </div>
+    <input type="file" accept="image/jpeg,image/png,image/gif,image/webp" multiple hidden data-upload-input="body">
+    <p class="error" id="upload-error" role="alert" hidden></p>
+    <textarea id="body" name="body" rows="24" data-upload="{{$.BasePath}}/admin/media">{{with .Post}}{{.Body}}{{end}}</textarea>
+    {{template "photos" .}}
+    {{- else if .Mosaic}}
+    <label for="body">intro (markdown)</label>
+    <textarea id="body" name="body" rows="5">{{.Post.Body}}</textarea>
+    {{template "photos" .}}
+    {{- else}}
     <label for="body">body (markdown)</label>
     <div class="row">
       <p class="hint">Drop or paste images here. They're public as soon as they upload.</p>
@@ -41,6 +65,7 @@
     <input type="file" accept="image/jpeg,image/png,image/gif,image/webp" multiple hidden data-upload-input="body">
     <p class="error" id="upload-error" role="alert" hidden></p>
     <textarea id="body" name="body" rows="24" data-upload="{{$.BasePath}}/admin/media">{{with .Post}}{{.Body}}{{end}}</textarea>
+    {{- end}}
     <div class="actions">
       <button type="submit" name="action" value="save">save</button>
       {{if .CanPublish}}
@@ -54,3 +79,49 @@
   </form>
 </section>
 {{end}}
+{{/* The list itself is photos.js's work: it starts with what's in the hidden
+     field and keeps that up to date. */}}
+{{define "photos"}}<div class="photo-field for-mosaic" data-photos data-base="{{$.BasePath}}" data-max-bytes="{{.MaxUpload}}">
+      <input type="hidden" name="photos" value="{{.Photos}}" autocomplete="off">
+      <p class="label" id="photos-label">photos</p>
+      <p class="hint">Drag to reorder. Captions are optional. The layout is worked out for you. Photos are public as soon as they upload.</p>
+      <noscript><p class="notice warn">The photos can only be changed with JavaScript turned on. Saving keeps them as they are.</p></noscript>
+      <div class="drop">Drop photos here, as many as you like <button type="button" data-pick>choose photos</button></div>
+      <input type="file" accept="image/jpeg,image/png,image/gif,image/webp" multiple hidden>
+      <p class="hint" data-status role="status"></p>
+      <p class="error" data-error role="alert" hidden></p>
+      <ol class="photos" aria-labelledby="photos-label"></ol>
+      <dialog class="cropper" aria-labelledby="crop-title">
+        <div class="row">
+          <h2 id="crop-title">crop photo</h2>
+          <fieldset class="types">
+            <legend class="visually-hidden">shape</legend>
+            <label><input type="radio" name="crop-shape" value="" checked> free</label>
+            <label><input type="radio" name="crop-shape" value="1:1"> square</label>
+            <label><input type="radio" name="crop-shape" value="4:3"> 4:3</label>
+            <label><input type="radio" name="crop-shape" value="3:2"> 3:2</label>
+            <label><input type="radio" name="crop-shape" value="16:9"> 16:9</label>
+            <label><input type="radio" name="crop-shape" value="3:4"> 3:4</label>
+            <label><input type="radio" name="crop-shape" value="2:3"> 2:3</label>
+            <label><input type="radio" name="crop-shape" value="9:16"> 9:16</label>
+          </fieldset>
+        </div>
+        <div class="stage">
+          <div class="canvas">
+            <img alt="the whole photo" draggable="false">
+            <div class="frame" tabindex="0" role="group" aria-label="frame" aria-describedby="crop-help">
+              <i data-edge="nw"></i><i data-edge="n"></i><i data-edge="ne"></i><i data-edge="e"></i><i data-edge="se"></i><i data-edge="s"></i><i data-edge="sw"></i><i data-edge="w"></i>
+            </div>
+          </div>
+        </div>
+        <p class="hint" data-frame-status role="status"></p>
+        <p class="hint" id="crop-help">Drag the frame or its corners. With the keyboard, arrow keys move it, and Shift with an arrow key resizes it.</p>
+        <p class="hint">The uncropped photo stays in storage, so you can change or undo this later. No page links to it, but anyone who has its address can open it.</p>
+        <p class="error" data-crop-error role="alert" hidden></p>
+        <div class="actions">
+          <button type="button" class="primary" data-apply>crop</button>
+          <button type="button" data-whole>use the whole photo</button>
+          <button type="button" data-cancel>cancel</button>
+        </div>
+      </dialog>
+    </div>{{end}}

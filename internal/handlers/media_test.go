@@ -28,13 +28,18 @@ import (
 // writes the form's parts.
 func (e *env) postMultipart(host string, build func(*multipart.Writer), c *http.Cookie) *httptest.ResponseRecorder {
 	e.t.Helper()
+	return e.postMultipartTo(host, "/admin/media", build, c)
+}
+
+func (e *env) postMultipartTo(host, path string, build func(*multipart.Writer), c *http.Cookie) *httptest.ResponseRecorder {
+	e.t.Helper()
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	build(mw)
 	if err := mw.Close(); err != nil {
 		e.t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodPost, e.base(host)+"/admin/media", &body)
+	req := httptest.NewRequest(http.MethodPost, e.base(host)+path, &body)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	req.Host = host
 	if c != nil {
