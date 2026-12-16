@@ -78,6 +78,8 @@ type unsavedPost struct {
 	Title, Slug string
 	Body        string
 	Tags        []string
+
+	PostDate, Summary string
 }
 
 // When a new post fails to save (say, a bad slug), the editor comes back

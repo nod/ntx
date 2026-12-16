@@ -140,6 +140,9 @@ func (h *Handler) postPage(site *models.Site, ns *models.Namespace, post *models
 		return nil, err
 	}
 	data := map[string]any{"Namespace": themeNS(*ns), "Post": post, "Rendered": rendered}
+	if post.Summary != "" {
+		data["PageDescription"] = post.Summary
+	}
 	if post.Mosaic() {
 		// Rendered is all of it, so a theme that has no template for
 		// mosaics shows them too.

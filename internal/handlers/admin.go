@@ -196,6 +196,7 @@ func (h *Handler) editorStatus(w http.ResponseWriter, r *http.Request, site *mod
 		if rev != nil && errMsg == "" {
 			shown := *post
 			shown.Title, shown.Body, shown.Tags = rev.Title, rev.Body, rev.Tags
+			shown.PostDate, shown.Summary = rev.PostDate, rev.Summary
 			if rev.Photos != nil {
 				shown.Photos = rev.Photos
 			}
@@ -308,25 +309,22 @@ func (h *Handler) UpdatePost(w http.ResponseWriter, r *http.Request) {
 
 		updated := postFromForm(r)
 		updated.ID = existing.ID
-		_, hasNamespace := r.Form["namespace"]
-		if !hasNamespace {
-			updated.NamespaceID = existing.NamespaceID
-		}
+		unsent := keepUnsent(r, updated, existing.NamespaceID, existing.PostDate, existing.Summary)
 		if authz.SavesAsPending(a, existing) {
 			// The edit waits for a site admin; the post is not touched.
 			if action != "save" {
 				h.forbidden(w, r)
 				return
 			}
-			if !hasNamespace {
-				// Their earlier choice, which this editor showed nothing of.
+			if unsent {
+				// Their earlier choices, which this editor showed nothing of.
 				rev, err := ps.GetPending(existing.ID)
 				if err != nil {
 					h.serverError(w, err)
 					return
 				}
 				if rev != nil {
-					updated.NamespaceID = rev.NamespaceID
+					keepUnsent(r, updated, rev.NamespaceID, rev.PostDate, rev.Summary)
 				}
 			}
 			if h.readPhotos(w, r, site, existing, updated) {
@@ -375,7 +373,12 @@ func (h *Handler) UpdatePost(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			updated.AuthorID, updated.FirstPublishedAt, updated.UpdatedAt, updated.ContentUpdatedAt = existing.AuthorID, existing.FirstPublishedAt, existing.UpdatedAt, existing.ContentUpdatedAt
+			updated.AuthorID, updated.FirstPublishedAt, updated.UpdatedAt = existing.AuthorID, existing.FirstPublishedAt, existing.UpdatedAt
+			// Otherwise still the version they opened, so that the next save
+			// notices changes made since.
+			if updated.ContentUpdatedAt.IsZero() {
+				updated.ContentUpdatedAt = existing.ContentUpdatedAt
+			}
 			showPhotos(updated, existing)
 			h.editor(w, r, site, updated, err.Error())
 			return
@@ -489,6 +492,25 @@ func (h *Handler) postFromParam(w http.ResponseWriter, r *http.Request, site *mo
 	return post, true
 }
 
+// keepUnsent gives edit these values where the form has no field for them, and
+// reports whether there were any. The namespace has none on a site with only
+// one, and an editor opened before ntx had dates and summaries sends neither.
+func keepUnsent(r *http.Request, edit *models.Post, ns int64, date, summary string) bool {
+	_, hasNamespace := r.Form["namespace"]
+	_, hasDate := r.Form["date"]
+	_, hasSummary := r.Form["summary"]
+	if !hasNamespace {
+		edit.NamespaceID = ns
+	}
+	if !hasDate {
+		edit.PostDate = date
+	}
+	if !hasSummary {
+		edit.Summary = summary
+	}
+	return !(hasNamespace && hasDate && hasSummary)
+}
+
 // postFromForm reads the editor's form. Without a namespace field (there was
 // only one to choose) the post is in the first one; what's in the field is
 // checked when the post is saved.
@@ -507,6 +529,9 @@ func postFromForm(r *http.Request) *models.Post {
 		Title: r.FormValue("title"),
 		Body:  r.FormValue("body"),
 		Tags:  tags,
+
+		PostDate: r.FormValue("date"),
+		Summary:  r.FormValue("summary"),
 	}
 	if _, ok := r.Form["namespace"]; ok {
 		post.NamespaceID = formID(r, "namespace")

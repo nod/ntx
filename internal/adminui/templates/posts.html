@@ -27,6 +27,9 @@
       {{- with .Namespace}}
       <span class="muted">{{.}}</span>
       {{- end}}
+      {{- with .PostDate}}
+      <span class="muted">dated {{.}}</span>
+      {{- end}}
       <span class="muted">{{.Author}}</span>
       <span class="muted">{{.UpdatedAt.Format "2006-01-02"}}</span>
     </li>

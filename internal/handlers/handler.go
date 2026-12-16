@@ -241,6 +241,8 @@ func siteData(site *models.Site) map[string]interface{} {
 		"SiteName":        site.Name,
 		"SiteURL":         site.Hostname,
 		"SiteDescription": site.Description,
+		// What a page's description meta tag says. postPage has its own.
+		"PageDescription": site.Description,
 	}
 }
 

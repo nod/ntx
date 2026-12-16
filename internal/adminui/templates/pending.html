@@ -22,6 +22,12 @@
       <p class="muted">namespace: {{.}}</p>
       {{- end}}
       <p class="muted">tags: {{join .Post.Tags ", "}}</p>
+      {{- if or .Post.PostDate .Pending.PostDate}}
+      <p class="muted">date: {{with .Post.PostDate}}{{.}}{{else}}{{.Post.CreatedAt.Format "2006-01-02"}} (the day it was made){{end}}</p>
+      {{- end}}
+      {{- if or .Post.Summary .Pending.Summary}}
+      <p class="muted">summary: {{or .Post.Summary "none"}}</p>
+      {{- end}}
       <pre class="body">{{.Post.Body}}</pre>
       {{- with .Photos}}
       {{template "photos" .Current}}
@@ -34,6 +40,12 @@
       <p class="muted">namespace: {{.}}</p>
       {{- end}}
       <p class="muted">tags: {{join .Pending.Tags ", "}}</p>
+      {{- if or .Post.PostDate .Pending.PostDate}}
+      <p class="muted">date: {{with .Pending.PostDate}}{{.}}{{else}}{{.Post.CreatedAt.Format "2006-01-02"}} (the day it was made){{end}} {{if ne .Post.PostDate .Pending.PostDate}}<span class="badge warn">changed</span>{{end}}</p>
+      {{- end}}
+      {{- if or .Post.Summary .Pending.Summary}}
+      <p class="muted">summary: {{or .Pending.Summary "none"}} {{if ne .Post.Summary .Pending.Summary}}<span class="badge warn">changed</span>{{end}}</p>
+      {{- end}}
       <pre class="body">{{.Pending.Body}}</pre>
       {{- with .Photos}}
       {{template "photos" .Pending}}

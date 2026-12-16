@@ -27,8 +27,11 @@
     <a href="{{$.Namespace.Path}}/{{.Slug}}" class="cover" tabindex="-1" aria-hidden="true"><img src="{{$.BasePath}}{{.Cover.Thumb}}" width="{{.Cover.W}}" height="{{.Cover.H}}" alt="" loading="lazy"></a>
     {{- end}}
     <p class="post-title"><a href="{{$.Namespace.Path}}/{{.Slug}}">{{.Title}}</a></p>
+    {{- with .Summary}}
+    <p class="summary">{{.}}</p>
+    {{- end}}
     <div class="post-meta">
-      <time>{{.CreatedAt.Format "2 Jan 2006"}}</time>
+      <time>{{.Date.Format "2 Jan 2006"}}</time>
       {{if .Tags}}
         {{range .Tags}}<a href="{{$.Namespace.Path}}?tag={{.}}" class="tag">{{.}}</a>{{end}}
       {{end}}

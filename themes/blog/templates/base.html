@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  {{if .SiteDescription}}<meta name="description" content="{{.SiteDescription}}">{{end}}
+  {{if .PageDescription}}<meta name="description" content="{{.PageDescription}}">{{end}}
   <title>{{block "title" .}}{{.SiteName}}{{end}}</title>
   <link rel="stylesheet" href="{{$.BasePath}}/static/css/main.css">
 </head>

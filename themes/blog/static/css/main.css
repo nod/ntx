@@ -187,6 +187,9 @@ footer a:hover { color: var(--accent); }
 .post-title a { color: var(--ink); text-decoration: none; }
 .post-title a:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 
+/* One line on what the post is about. */
+.summary { color: var(--ink-muted); line-height: 1.5; margin-bottom: .5rem; overflow-wrap: anywhere; }
+
 .post-meta {
   font-family: var(--sans);
   font-size: .8125rem;
@@ -237,6 +240,7 @@ footer a:hover { color: var(--accent); }
   margin-bottom: .875rem;
   text-wrap: balance;
 }
+.post-header .summary { font-size: 1.125rem; margin-bottom: .875rem; }
 
 .post-body {
   line-height: 1.82;
