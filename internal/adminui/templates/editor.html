@@ -42,6 +42,12 @@
     {{- end}}
     <label for="tags">tags (comma-separated)</label>
     <input type="text" id="tags" name="tags" value="{{with .Post}}{{join .Tags ", "}}{{end}}">
+    <label for="date">date (optional)</label>
+    <input type="date" id="date" name="date" value="{{with .Post}}{{.PostDate}}{{end}}" min="1000-01-01" max="9999-12-31" aria-describedby="date-hint">
+    <p class="hint" id="date-hint">The day shown on the post, which also orders the lists. Leave it empty for the day the post was made. It's only a label: a day in the future doesn't hold the post back.</p>
+    <label for="summary">summary (optional)</label>
+    <input type="text" id="summary" name="summary" value="{{with .Post}}{{.Summary}}{{end}}" pattern="[\s\S]{0,200}" title="200 characters at most" aria-describedby="summary-hint">
+    <p class="hint" id="summary-hint">One line of plain text, shown under the title and to search engines. 200 characters at most.</p>
     {{- if .New}}
     <label for="body"><span class="for-article">body</span><span class="for-mosaic">intro</span> (markdown)</label>
     <div class="row for-article">

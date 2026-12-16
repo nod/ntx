@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -77,6 +78,15 @@ type env struct {
 	mediaRoot string
 }
 
+// rootHash is made once: it takes a good part of what newEnv takes.
+var rootHash = sync.OnceValue(func() string {
+	hash, err := auth.HashPassword("rootpass")
+	if err != nil {
+		panic(err)
+	}
+	return hash
+})
+
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	d := dbtest.Open(t)
@@ -114,7 +124,7 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rootHash, _ := auth.HashPassword("rootpass")
+	rootHash := rootHash()
 	am := auth.NewManager(sessions, users, mems, rootHash, false)
 	h := New(Deps{
 		Sites: sites, Posts: models.NewPostStore(d), Users: users, Registry: reg,

@@ -6,8 +6,11 @@
 <article class="blog-post">
   <header>
     <h1>{{.Post.Title}}</h1>
+    {{- with .Post.Summary}}
+    <p class="summary">{{.}}</p>
+    {{- end}}
     <div class="meta">
-      <time>{{.Post.CreatedAt.Format "2006-01-02"}}</time>
+      <time>{{.Post.Date.Format "2006-01-02"}}</time>
       {{if .Post.Tags}}
       <span class="tags">
         {{range .Post.Tags}}<a href="{{$.Namespace.Path}}?tag={{.}}" class="tag">{{.}}</a>{{end}}

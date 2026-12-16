@@ -172,6 +172,11 @@ footer {
 .cover { flex: 0 0 100%; }
 .cover img { display: block; max-width: 100%; height: auto; max-height: 16rem; object-fit: contain; object-position: left; }
 .date { font-size: .8rem; opacity: .6; margin-left: auto; }
+.summary { opacity: .8; line-height: 1.5; overflow-wrap: anywhere; }
+.post-list .summary { flex: 0 0 100%; margin-top: -.5rem; font-size: .85rem; }
+.blog-post .summary { margin-bottom: .75rem; }
+/* On a phone the tags have a line of their own: the summary goes first. */
+@media (max-width: 600px) { .post-list .tags { order: 1; } }
 
 /* Blog post */
 .blog-post header { margin-bottom: 2rem; }

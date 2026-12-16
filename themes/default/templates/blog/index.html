@@ -23,12 +23,15 @@
       <a href="{{$.Namespace.Path}}/{{.Slug}}" class="cover" tabindex="-1" aria-hidden="true"><img src="{{$.BasePath}}{{.Cover.Thumb}}" width="{{.Cover.W}}" height="{{.Cover.H}}" alt="" loading="lazy"></a>
       {{- end}}
       <a href="{{$.Namespace.Path}}/{{.Slug}}">{{.Title}}</a>
-      <span class="date">{{.CreatedAt.Format "2006-01-02"}}</span>
+      <span class="date">{{.Date.Format "2006-01-02"}}</span>
       {{if .Tags}}
       <span class="tags">
         {{range .Tags}}<a href="{{$.Namespace.Path}}?tag={{.}}" class="tag">{{.}}</a>{{end}}
       </span>
       {{end}}
+      {{- with .Summary}}
+      <p class="summary">{{.}}</p>
+      {{- end}}
     </li>
     {{end}}
   </ul>

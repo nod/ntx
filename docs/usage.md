@@ -135,12 +135,12 @@ Site admins see a **pending changes** badge on the post in **posts**, and a
 by side. For a [mosaic](#mosaics) it also shows both lists of photos, and says which
 ones were added, removed, moved, cropped or captioned. From there:
 
-- **Publish changes** copies the pending title, body, tags, photos and
-  [namespace](#namespaces) onto the post. It doesn't publish or unpublish it: an
+- **Publish changes** copies the pending title, body, [date, summary](#date-and-summary),
+  tags, photos and [namespace](#namespaces) onto the post. It doesn't publish or unpublish it: an
   unpublished post gets the new content and stays unpublished.
 - **Discard** throws the pending changes away.
 
-If someone edited the post's title, body, tags or photos, or moved it to another
+If someone edited the post's title, body, date, summary, tags or photos, or moved it to another
 namespace, after the contributor started editing, the page warns that publishing will overwrite those edits (publishing,
 unpublishing or renaming the slug doesn't count), and the button becomes
 **publish anyway**. If the contributor saves again while you have the page open,
@@ -320,6 +320,7 @@ Every theme template receives:
 | `.SiteName` | the resolved site's name | `"nerdtx"` |
 | `.SiteURL` | the resolved site's hostname | `"nerdtx.net"` |
 | `.SiteDescription` | the resolved site's description | `"technical projects from deep in texas"` |
+| `.PageDescription` | a post's [summary](#date-and-summary) on its own page; otherwise `.SiteDescription` | `"How we got the roof dry."` |
 | `.BasePath` | the resolved site's path | `""`, or `"/posts"` |
 | `.BlogPath` | the first [namespace](#namespaces)'s route | `"/blog"`, or `"/posts"` |
 | `.Namespaces` | every namespace, the first one first | each has `.Name`, `.Path` and `.First` |
@@ -338,6 +339,8 @@ Page-specific fields are merged in alongside these:
   nobody has named, so the theme can use its own word: `{{or .Namespace.Name "blog"}}`.
 - `.ListPath` is where the namespace's full list is. That's the route, or
   `/projects/_all` when a landing page has the route.
+- A post, as `.Post` or in `.Posts`, has `.Title`, `.Slug`, `.Tags`, and the two described under
+  [Dates and summaries in a theme](#dates-and-summaries-in-a-theme): `.Date` and `.Summary`.
 - `.AllTags` lists only tags on published posts in the namespace, without its landing
   page's.
 - `base.html` is used for every page, and the home page and section pages have no
@@ -362,6 +365,27 @@ A theme that writes `/blog` or `/static/...` itself works only at the root. One
 that uses `.BlogPath` in its list and post templates, like the shipped themes
 before namespaces, is fine on a site with one namespace. With more, its links to
 posts still arrive, by a redirect, but its tag links go to the first namespace.
+
+### Dates and summaries in a theme
+
+```html
+<!-- in base.html -->
+{{if .PageDescription}}<meta name="description" content="{{.PageDescription}}">{{end}}
+
+<!-- in a list, inside {{range .Posts}}; on a post's page it's .Post.Date and .Post.Summary -->
+<time>{{.Date.Format "2 Jan 2006"}}</time>
+{{with .Summary}}<p class="summary">{{.}}</p>{{end}}
+```
+
+- `.Date` is the post's [date](#date-and-summary), or the day it was made if it has none. It's a
+  day: the time in it is always midnight UTC. `.Posts` is in order of it, newest first.
+- `.Summary` is plain text, and empty if the post has none. Templates escape it.
+- `.CreatedAt` is still when the post was made, with the time.
+
+**A theme of your own** from before ntx had these keeps working. It shows the day each post was made,
+though, while the lists are in order of `.Date`. So change `.CreatedAt` to `.Date` in its templates,
+and add the summary and the description if you want them. Update ntx first: an older one can't
+show a template that uses `.Date`.
 
 ### Templates for one namespace
 
@@ -423,18 +447,33 @@ Posts are written in Markdown (CommonMark + GitHub Flavored Markdown). Raw HTML
 in post bodies is stripped for safety. Sign in on a site's hostname and use
 **posts**; each site's admin shows only its own posts.
 
-If someone else changes a post's title, body, tags or namespace while you have it open
+If someone else changes a post's title, body, date, summary, tags or namespace while you have it open
 (another editor, or pending changes being published), your save is refused
 instead of silently replacing their work. The editor comes back with your
 version and nothing saved; saving again from that page replaces their changes
 with yours.
 
+### Date and summary
+
+Both are optional, for articles and mosaics.
+
+- **Date.** The day shown on the post. Lists, tag pages and landing pages go by it, newest first. Of
+  posts with the same day, the one made last comes first. Leave it empty for the day the post was made, and
+  clear it to go back to that. It's a day without a time, and stays the day you picked whatever time
+  zone the server is in.
+
+  It's only a label. A date in the future doesn't hold a post back: it's public as soon as it's published.
+- **Summary.** One line saying what the post is about, at most 200 characters. It's plain text, not
+  Markdown, and line breaks become spaces. The shipped themes show it under the title, in lists and on
+  the post. On the post's own page it's also the description search engines get, in place of the
+  site's.
+
 ### Mosaics
 
 A **mosaic** is a post made of photos: a title, a short intro in Markdown, and the
 photos in rows that fill the width. Choose **mosaic** at the top of the new post form.
-A post's type can't change once it's saved. Slug, tags, namespaces, landing pages and
-[pending changes](#pending-changes) work as for an article.
+A post's type can't change once it's saved. Slug, tags, date, summary, namespaces, landing pages
+and [pending changes](#pending-changes) work as for an article.
 
 Drop photos anywhere on the page or use **choose photos**. They upload one at a time, each
 with its own progress. If one fails, the editor says why, and you can try it again or
