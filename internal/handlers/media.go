@@ -16,6 +16,7 @@ import (
 
 	"github.com/nod/ntx/internal/media"
 	"github.com/nod/ntx/internal/models"
+	"github.com/nod/ntx/internal/mosaic"
 )
 
 // mediaDeadline replaces the server's read and write timeouts (5 s and
@@ -127,12 +128,26 @@ var mediaTypes = map[string]string{
 	".webp": "image/webp",
 }
 
-// Media serves an uploaded image from the site's own folder. Stored files
-// never change, so they're cached for a year.
+// foreverCache is for what never changes under the same address.
+const foreverCache = "public, max-age=31536000, immutable"
+
+// Media serves an uploaded image from the site's own folder, or one of the
+// files every mosaic needs. A photo's kept upload is for crops only: it's as
+// if it didn't exist.
 func (h *Handler) Media(w http.ResponseWriter, r *http.Request) {
 	h.serve(w, r, func(w http.ResponseWriter, r *http.Request, site *models.Site) {
 		name := chi.URLParam(r, "name")
-		if !media.NameRe.MatchString(name) {
+		if a, ok := mosaic.Asset(name); ok {
+			w.Header().Set("Content-Type", a.Type)
+			w.Header().Set("ETag", `"`+a.Version+`"`)
+			w.Header().Set("Cache-Control", "no-cache")
+			if r.URL.Query().Get("v") == a.Version {
+				w.Header().Set("Cache-Control", foreverCache)
+			}
+			http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(a.Data))
+			return
+		}
+		if !media.NameRe.MatchString(name) || media.IsUpload(name) {
 			h.notFound(w)
 			return
 		}
@@ -149,7 +164,7 @@ func (h *Handler) Media(w http.ResponseWriter, r *http.Request) {
 		}
 		defer obj.Content.Close()
 		w.Header().Set("Content-Type", mediaTypes[path.Ext(name)])
-		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		w.Header().Set("Cache-Control", foreverCache)
 		http.ServeContent(w, r, name, obj.ModTime, obj.Content)
 	})
 }

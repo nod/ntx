@@ -1,0 +1,234 @@
+/* ntx's layout for mosaics, the same in every theme. A theme can change these
+   three from its own style sheet:
+
+   --mosaic-row     how high a row is at least, where several photos fit
+   --mosaic-gap     the space between photos
+   --mosaic-margin  the space around the mosaic
+
+   Classes are doubled so that a theme's rules for images, links and figures
+   in a post don't apply here. */
+
+.ntx-mosaic.ntx-mosaic {
+  --gap: var(--mosaic-gap, 8px);
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--gap);
+  margin: var(--mosaic-margin, 1.5rem 0);
+  padding: 0;
+}
+
+/* --r is the photo's width over its height. Photos start out as high as a row
+   and grow in proportion, so all in a row end up equally high. One that has a
+   row nearly to itself stops at 1.7 times that height. */
+.ntx-mosaic.ntx-mosaic .ntx-photo {
+  --row: calc(var(--r) * var(--mosaic-row, 330px));
+  box-sizing: border-box;
+  position: relative;
+  flex: calc(var(--r) * 100) 1 var(--row);
+  width: auto;
+  min-width: 0;
+  max-width: min(100%, calc(var(--row) * 1.7));
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  background: rgb(128 128 128 / .18);
+}
+
+.ntx-mosaic.ntx-mosaic .ntx-full {
+  flex: 0 0 100%;
+  max-width: 100%;
+}
+
+.ntx-mosaic.ntx-mosaic .ntx-photo a {
+  display: block;
+  aspect-ratio: var(--r);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+
+.ntx-mosaic.ntx-mosaic .ntx-photo a:focus-visible {
+  outline: none;
+}
+
+/* White inside black, over the photo: one of them shows on any photo. */
+.ntx-mosaic.ntx-mosaic .ntx-photo a:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 3px solid #000;
+  outline: 3px solid #fff;
+  outline-offset: -6px;
+  pointer-events: none;
+}
+
+.ntx-mosaic.ntx-mosaic .ntx-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  object-fit: cover; /* hides what rounding leaves over, less than a pixel */
+}
+
+.ntx-mosaic.ntx-mosaic .ntx-photo figcaption {
+  position: absolute;
+  inset: auto 0 0;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 2.2em 1em .7em;
+  background: linear-gradient(rgb(0 0 0 / 0), rgb(0 0 0 / .72));
+  color: #fff;
+  font-size: 1rem;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: start;
+  text-shadow: 0 1px 2px rgb(0 0 0 / .5);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+/* A long one is cut off here and complete on the enlarged photo. */
+.ntx-mosaic.ntx-mosaic .ntx-photo figcaption span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+
+/* A touch screen can't hover, so there captions always show. */
+@media (hover: hover) {
+  .ntx-mosaic.ntx-mosaic .ntx-photo figcaption {
+    opacity: 0;
+    transition: opacity .2s;
+  }
+  .ntx-mosaic.ntx-mosaic .ntx-photo:hover figcaption,
+  .ntx-mosaic.ntx-mosaic .ntx-photo a:focus-visible + figcaption {
+    opacity: 1;
+  }
+}
+
+/* Phones: one or two in a row. --p is the photo's share of the row if it has
+   a neighbour there. One alone is never higher than the screen; its margins
+   keep others from moving up beside it. */
+@media (max-width: 640px) {
+  .ntx-mosaic.ntx-mosaic .ntx-photo {
+    --alone: min(100%, calc(var(--r) * 85svh));
+    flex: 0 0 var(--alone);
+    max-width: none;
+    margin-inline: calc((100% - var(--alone)) / 2);
+  }
+  .ntx-mosaic.ntx-mosaic .ntx-photo[style*="--p"] {
+    flex-basis: calc(var(--p) * (100% - var(--gap)));
+    margin-inline: 0;
+  }
+  .ntx-mosaic.ntx-mosaic .ntx-full {
+    flex-basis: 100%;
+    margin-inline: 0;
+  }
+  .ntx-mosaic.ntx-mosaic .ntx-photo figcaption {
+    font-size: .875rem;
+  }
+}
+
+/* The enlarged photo: mosaic.js puts this at the end of the page. */
+.ntx-viewer.ntx-viewer {
+  box-sizing: border-box;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: #11130f;
+  color: #fff;
+  overscroll-behavior: contain;
+}
+
+.ntx-viewer.ntx-viewer[open] {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.ntx-viewer.ntx-viewer img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  object-fit: contain;
+}
+
+.ntx-viewer.ntx-viewer div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .25rem .5rem;
+  padding: .6rem 1rem;
+  padding-bottom: max(.6rem, env(safe-area-inset-bottom));
+}
+
+.ntx-viewer.ntx-viewer p {
+  flex: 1 1 14rem;
+  max-height: 30vh;
+  margin: 0;
+  overflow: auto;
+  color: inherit;
+  font-size: 1rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.ntx-viewer.ntx-viewer small {
+  color: #b9bdb4;
+  font-size: .875rem;
+  margin-inline-end: .5rem;
+}
+
+.ntx-viewer.ntx-viewer button {
+  all: unset;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: .5rem .8rem;
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ntx-viewer.ntx-viewer button:hover {
+  text-decoration: underline;
+}
+
+.ntx-viewer.ntx-viewer button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -2px;
+}
+
+.ntx-viewer.ntx-viewer button[hidden] {
+  display: none;
+}
+
+@media print {
+  .ntx-viewer.ntx-viewer { display: none; }
+}

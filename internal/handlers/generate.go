@@ -8,8 +8,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 
+	"github.com/nod/ntx/internal/media"
 	"github.com/nod/ntx/internal/models"
+	"github.com/nod/ntx/internal/mosaic"
 	"github.com/nod/ntx/internal/themes"
 )
 
@@ -84,6 +87,27 @@ func (h *Handler) generateSite(site *models.Site, outDir string) error {
 	if err := h.copyImages(site, filepath.Join(siteDir, "media")); err != nil {
 		return fmt.Errorf("copying images: %w", err)
 	}
+	return h.genMosaicAssets(site, filepath.Join(siteDir, "media"))
+}
+
+// genMosaicAssets writes the files that mosaics need to dir, if any page has
+// one.
+func (h *Handler) genMosaicAssets(site *models.Site, dir string) error {
+	posts, err := h.posts(site).List(true)
+	if err != nil {
+		return fmt.Errorf("looking for mosaics: %w", err)
+	}
+	if !slices.ContainsFunc(posts, func(p models.Post) bool { return len(p.Photos) > 0 }) {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	for _, a := range mosaic.Assets {
+		if err := os.WriteFile(filepath.Join(dir, a.Name), a.Data, 0644); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -131,11 +155,15 @@ func (h *Handler) genNamespace(site *models.Site, ns *models.Namespace, outDir s
 }
 
 // copyImages writes every image under the site's prefix to dir/<name>, where
-// posts' links to them point when the output is served at the root.
+// posts' links to them point when the output is served at the root. Kept
+// uploads stay behind, as ntx doesn't serve them either.
 func (h *Handler) copyImages(site *models.Site, dir string) error {
 	ctx := context.Background()
 	n := 0
 	err := h.d.Media.List(ctx, site.Key+"/", func(key string) error {
+		if media.IsUpload(path.Base(key)) {
+			return nil
+		}
 		if n == 0 {
 			if err := os.MkdirAll(dir, 0755); err != nil {
 				return err

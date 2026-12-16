@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/nod/ntx/internal/models"
+	"github.com/nod/ntx/internal/mosaic"
 )
 
 type namespaceKey struct{}
@@ -78,18 +79,14 @@ type page struct {
 	data     map[string]any
 }
 
-// nsTemplate picks the template for a namespace's page. kind is "index"
-// (the list), "post" or "landing". A theme can have one for this namespace,
-// in namespaces/<route>/; blog/ has those for every namespace. Without a
-// landing template, the landing page is shown as a post.
-func (h *Handler) nsTemplate(site *models.Site, ns *models.Namespace, kind string) (string, error) {
+// nsTemplate picks the template for a namespace's page: the first of kinds
+// that the theme has. They are "index" (the list), "landing", "mosaic" and
+// "post". A theme can have one for this namespace, in namespaces/<route>/;
+// blog/ has those for every namespace.
+func (h *Handler) nsTemplate(site *models.Site, ns *models.Namespace, kinds ...string) (string, error) {
 	tc, err := h.templates(site)
 	if err != nil {
 		return "", err
-	}
-	kinds := []string{kind}
-	if kind == "landing" {
-		kinds = append(kinds, "post")
 	}
 	for _, k := range kinds {
 		for _, dir := range []string{"namespaces" + ns.Route, "blog"} {
@@ -142,8 +139,25 @@ func (h *Handler) postPage(site *models.Site, ns *models.Namespace, post *models
 	if err != nil {
 		return nil, err
 	}
-	name, err := h.nsTemplate(site, ns, "post")
-	return &page{name, map[string]any{"Namespace": themeNS(*ns), "Post": post, "Rendered": rendered}}, err
+	data := map[string]any{"Namespace": themeNS(*ns), "Post": post, "Rendered": rendered}
+	if post.Mosaic() {
+		// Rendered is all of it, so a theme that has no template for
+		// mosaics shows them too.
+		photos := mosaic.HTML(post.Photos, site.Path)
+		data["Intro"], data["Mosaic"], data["Photos"] = rendered, photos, mosaic.Photos(post.Photos, site.Path)
+		data["Rendered"] = rendered + photos
+	}
+	name, err := h.nsTemplate(site, ns, postTemplates(post)...)
+	return &page{name, data}, err
+}
+
+// postTemplates is the kinds of template a post can be shown with, the one
+// for its type first.
+func postTemplates(post *models.Post) []string {
+	if post.Mosaic() {
+		return []string{"mosaic", "post"}
+	}
+	return []string{"post"}
 }
 
 // landingPage is the post a namespace shows at its route, with what its
@@ -160,6 +174,6 @@ func (h *Handler) landingPage(site *models.Site, ns *models.Namespace, post *mod
 	for k, v := range p.data {
 		data[k] = v
 	}
-	name, err := h.nsTemplate(site, ns, "landing")
+	name, err := h.nsTemplate(site, ns, append([]string{"landing"}, postTemplates(post)...)...)
 	return &page{name, data}, err
 }
