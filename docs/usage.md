@@ -320,7 +320,7 @@ Every theme template receives:
 | `.SiteName` | the resolved site's name | `"nerdtx"` |
 | `.SiteURL` | the resolved site's hostname | `"nerdtx.net"` |
 | `.SiteDescription` | the resolved site's description | `"technical projects from deep in texas"` |
-| `.PageDescription` | a post's [summary](#date-and-summary) on its own page; otherwise the site's description | `"How we got the roof dry."` |
+| `.PageDescription` | a post's [summary](#date-and-summary) on its own page; otherwise `.SiteDescription` | `"How we got the roof dry."` |
 | `.BasePath` | the resolved site's path | `""`, or `"/posts"` |
 | `.BlogPath` | the first [namespace](#namespaces)'s route | `"/blog"`, or `"/posts"` |
 | `.Namespaces` | every namespace, the first one first | each has `.Name`, `.Path` and `.First` |
@@ -457,8 +457,8 @@ with yours.
 
 Both are optional, for articles and mosaics.
 
-- **Date.** The day shown on the post. Lists, tag pages and landing pages go by it, newest first; posts
-  of the same day are in the order they were made. Leave it empty for the day the post was made, and
+- **Date.** The day shown on the post. Lists, tag pages and landing pages go by it, newest first. Of
+  posts with the same day, the one made last comes first. Leave it empty for the day the post was made, and
   clear it to go back to that. It's a day without a time, and stays the day you picked whatever time
   zone the server is in.
 

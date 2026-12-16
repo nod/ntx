@@ -44,9 +44,12 @@ of a post that has one.
 the post (or the contributor's earlier changes) keeps what it has, as with namespaces.
 
 **`PageDescription` for themes.** It's the post's summary on the post's own page, landing pages included,
-and the site's description everywhere else. `base.html` needs one line then, and templates for mosaics
+and `SiteDescription` everywhere else, also when a section page sets that itself. `base.html` needs one line then, and templates for mosaics
 and single namespaces need none. Section pages can set variables of their own, so the name has to be one
 that nobody is likely to have used: `.Description` or a check on `.Post` could change or break such a page.
+
+**The summary's limit counts characters.** A browser's `maxlength` counts an emoji as two and silently cuts
+off the rest of a paste. A `pattern` counts like the server, and says so instead.
 
 **Years start at 1000.** Someone who types `19` for the year gets `0019`, which is a valid date and never
 what they meant.

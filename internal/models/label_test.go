@@ -26,6 +26,9 @@ func TestPostDateAndSummary(t *testing.T) {
 		{"9999-12-31", strings.Repeat("a", MaxSummary) + "\r\n", "9999-12-31", strings.Repeat("a", MaxSummary)},
 		{"", "10 km <b>&amp;</b> *not Markdown*", "", "10 km <b>&amp;</b> *not Markdown*"},
 		{"", "bad \xff byte", "", "bad � byte"},
+		{"", "\u200b \ufeff\u2060\u00ad", "", ""}, // nothing to see
+		{"", "👩\u200d🚀", "", "👩\u200d🚀"},
+		{"", strings.Repeat("🚀", MaxSummary), "", strings.Repeat("🚀", MaxSummary)},
 	} {
 		p := &Post{Slug: "p", Title: "P", PostDate: tc.date, Summary: tc.summary}
 		if err := ps.Create(p); err != nil {
@@ -56,9 +59,10 @@ func TestPostDateAndSummaryRefused(t *testing.T) {
 	} {
 		edit := *mustGet(t, ps, live.ID)
 		edit.PostDate, edit.Summary = tc.date, tc.summary
+		edit.Tags = []string{"new"}
 		_, pendErr := ps.SavePending(u.ID, &edit, edit.ContentUpdatedAt)
 		for what, err := range map[string]error{
-			"Create":        ps.Create(&Post{Slug: "new", Title: "N", PostDate: tc.date, Summary: tc.summary}),
+			"Create":        ps.Create(&Post{Slug: "new", Title: "N", PostDate: tc.date, Summary: tc.summary, Tags: []string{"new"}}),
 			"Update":        ps.Update(&edit),
 			"UpdateContent": ps.UpdateContent(&edit),
 			"SavePending":   pendErr,
@@ -70,6 +74,9 @@ func TestPostDateAndSummaryRefused(t *testing.T) {
 	}
 	if got := mustGet(t, ps, live.ID); got.PostDate != "" || got.Summary != "" {
 		t.Errorf("a refused save stored %q, %q", got.PostDate, got.Summary)
+	}
+	if _, _, _, tags, err := ps.Stats(); err != nil || tags != 0 {
+		t.Errorf("refused saves left %d tags, %v", tags, err)
 	}
 }
 
@@ -177,6 +184,43 @@ func TestDateAndSummaryMoveTheVersion(t *testing.T) {
 		if err := ps.UpdateContent(&mine); !errors.Is(err, ErrEditConflict) {
 			t.Errorf("%s: an older edit got %v, want a conflict", what, err)
 		}
+	}
+}
+
+// If the commit itself fails, the edit keeps the version it started from.
+// With one that was never stored, the next try would be a conflict with
+// nobody.
+func TestFailedCommitKeepsTheVersion(t *testing.T) {
+	ps := newTestDB(t)
+	p := &Post{Slug: "p", Title: "P"}
+	if err := ps.Create(p); err != nil {
+		t.Fatal(err)
+	}
+	// A broken reference that's only noticed at the end of the transaction.
+	spoil := []string{
+		"CREATE TABLE late (id BIGINT REFERENCES users(id) DEFERRABLE INITIALLY DEFERRED)",
+		"CREATE TRIGGER late AFTER UPDATE ON posts BEGIN INSERT INTO late VALUES (-1); END",
+	}
+	if ps.db.Dialector.Name() == "postgres" {
+		spoil = []string{
+			spoil[0],
+			"CREATE FUNCTION late() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN INSERT INTO late VALUES (-1); RETURN NEW; END'",
+			"CREATE TRIGGER late AFTER UPDATE ON posts FOR EACH ROW EXECUTE FUNCTION late()",
+		}
+	}
+	for _, q := range spoil {
+		if err := ps.db.Exec(q).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit := mustGet(t, ps, p.ID)
+	opened := edit.ContentUpdatedAt
+	edit.Summary = "New."
+	if err := ps.UpdateContent(edit); err == nil {
+		t.Fatal("the commit didn't fail")
+	}
+	if !edit.ContentUpdatedAt.Equal(opened) {
+		t.Errorf("the edit's version moved from %v to %v", opened, edit.ContentUpdatedAt)
 	}
 }
 

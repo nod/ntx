@@ -1,10 +1,13 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -39,7 +42,7 @@ func TestDateAndSummaryInTheEditor(t *testing.T) {
 
 	wantPage(t, e.do(http.MethodGet, hostA, "/admin/posts/new", nil, c), 200,
 		`<input type="date" id="date" name="date" value="" min="1000-01-01" max="9999-12-31"`,
-		`<input type="text" id="summary" name="summary" value="" maxlength="200"`)
+		`<input type="text" id="summary" name="summary" value="" pattern="[\s\S]{0,200}"`)
 	form := labelled(postForm("Old", "old", "publish"), "2019-02-30", `Fish & "chips"`)
 	send("/admin/posts", form, 200, "2019-02-30", "year from 1000", `value="Fish &amp; &#34;chips&#34;"`, `action="/admin/posts"`)
 	send("/admin/posts", labelled(form, "2019-05-02", "Fish\r\n& \"chips\""), 303)
@@ -223,6 +226,44 @@ func TestShippedThemesShowDateAndSummary(t *testing.T) {
 		}
 		if string(b) != e.do(http.MethodGet, hostA, path, nil, nil).Body.String() || !strings.Contains(string(b), shown) {
 			t.Errorf("%s isn't the page that's served", file)
+		}
+	}
+}
+
+// A section page's variables can replace the site's description, and need
+// not be text.
+func TestSectionPageDescription(t *testing.T) {
+	e := newEnv(t)
+	e.siteA.Description = "Site"
+	for _, theme := range []string{"default", "blog", "nerdtx"} {
+		e.useShippedTheme(theme)
+		page := filepath.Join(e.themes, theme, "templates", "sections", "projects", "one", "index.html")
+		if err := errors.Join(os.MkdirAll(filepath.Dir(page), 0755), os.WriteFile(page, []byte(`{{template "base.html" .}}`), 0644)); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			vars map[string]any
+			want string
+		}{
+			{nil, "Site"},
+			{map[string]any{"SiteDescription": "Mine"}, "Mine"},
+			{map[string]any{"SiteDescription": 5}, "5"},
+			{map[string]any{"SiteDescription": []any{"a"}}, "[a]"},
+			{map[string]any{"PageDescription": 5}, "5"},
+		} {
+			if err := e.sites.SetSections(e.siteA.ID, []models.Section{{Slug: "projects", Pages: []models.SectionPage{{Slug: "one", Vars: tc.vars}}}}); err != nil {
+				t.Fatal(err)
+			}
+			e.reload()
+			rec := e.do(http.MethodGet, hostA, "/projects/one", nil, nil)
+			wantPage(t, rec, 200)
+			want := []string{`<meta name="description" content="` + tc.want + `">`}
+			if theme == "nerdtx" && tc.vars["PageDescription"] == nil {
+				want = nil // it only has descriptions of single pages
+			}
+			if got := regexp.MustCompile(`<meta name="description"[^>]*>`).FindAllString(rec.Body.String(), -1); !slices.Equal(got, want) {
+				t.Errorf("%s with %v: %q, want %q", theme, tc.vars, got, want)
+			}
 		}
 	}
 }

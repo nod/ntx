@@ -56,7 +56,8 @@ func checkDate(s string) (string, error) {
 var spaces = regexp.MustCompile(` {2,}`)
 
 // cleanSummary makes one line of s, or refuses it if it's too long. Line
-// breaks and other control characters become spaces.
+// breaks and other control characters become spaces. If there's nothing to
+// see in it, like a pasted zero-width space, it's no summary.
 func cleanSummary(s string) (string, error) {
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || r == ' ' || r == ' ' {
@@ -65,6 +66,9 @@ func cleanSummary(s string) (string, error) {
 		return r
 	}, s)
 	s = strings.TrimSpace(spaces.ReplaceAllString(s, " "))
+	if !strings.ContainsFunc(s, func(r rune) bool { return unicode.IsGraphic(r) && !unicode.IsSpace(r) }) {
+		return "", nil
+	}
 	if n := utf8.RuneCountInString(s); n > MaxSummary {
 		return "", invalid("the summary is too long: at most %d characters, and this one has %d", MaxSummary, n)
 	}

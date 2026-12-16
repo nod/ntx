@@ -241,8 +241,6 @@ func siteData(site *models.Site) map[string]interface{} {
 		"SiteName":        site.Name,
 		"SiteURL":         site.Hostname,
 		"SiteDescription": site.Description,
-		// What a page's description meta tag says. postPage has its own.
-		"PageDescription": site.Description,
 	}
 }
 
@@ -260,6 +258,11 @@ func (h *Handler) renderToBytes(site *models.Site, name string, data map[string]
 	merged := siteData(site)
 	for k, v := range data {
 		merged[k] = v
+	}
+	// What the page's description meta tag says: postPage's, or else the
+	// site's, which a section page's variables may have replaced.
+	if _, ok := merged["PageDescription"]; !ok {
+		merged["PageDescription"] = merged["SiteDescription"]
 	}
 	var buf bytes.Buffer
 	if err := t.Execute(&buf, merged); err != nil {
